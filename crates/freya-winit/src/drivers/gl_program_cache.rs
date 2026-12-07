@@ -8,6 +8,10 @@ use std::{
     path::PathBuf,
     sync::{
         OnceLock,
+        atomic::{
+            AtomicU32,
+            Ordering,
+        },
         mpsc::{
             self,
             Sender,
@@ -50,6 +54,13 @@ static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static CACHE: ProgramCache = ProgramCache { vtable: &VTABLE };
 static ENTRIES: OnceLock<Entries> = OnceLock::new();
 static WRITER: OnceLock<Sender<Write>> = OnceLock::new();
+static HITS: AtomicU32 = AtomicU32::new(0);
+static MISSES: AtomicU32 = AtomicU32::new(0);
+static STORES: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn take_counts() -> [u32; 3] {
+    [&HITS, &MISSES, &STORES].map(|count| count.swap(0, Ordering::Relaxed))
+}
 
 pub(crate) fn set_dir(dir: PathBuf, proxy: EventLoopProxy<NativeEvent>) {
     let dir = dir.join(gl_program_store::SUBDIR);
@@ -105,12 +116,14 @@ unsafe extern "C" fn load(
 ) -> *mut *mut c_void {
     let key = unsafe { borrow_data(key) };
     let data = unsafe { &*this }.load(key.as_bytes()).map(Data::new_copy);
+    if data.is_some() { &HITS } else { &MISSES }.fetch_add(1, Ordering::Relaxed);
     unsafe { result.write(mem::transmute::<Option<Data>, *mut c_void>(data)) };
     result
 }
 
 unsafe extern "C" fn store(this: *const ProgramCache, key: *const c_void, data: *const c_void) {
     let (key, data) = unsafe { (borrow_data(key), borrow_data(data)) };
+    STORES.fetch_add(1, Ordering::Relaxed);
     unsafe { &*this }.store(key.as_bytes(), data.as_bytes());
 }
 
