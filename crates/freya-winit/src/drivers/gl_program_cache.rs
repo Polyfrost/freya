@@ -10,13 +10,21 @@ use std::{
         self,
         ManuallyDrop,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     ptr,
     sync::OnceLock,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use freya_engine::prelude::{
     Data,
+    DirectContext,
     gpu::ContextOptions,
 };
 
@@ -88,12 +96,8 @@ impl ProgramCache {
     }
 
     fn load(&self, key: &[u8]) -> Option<Vec<u8>> {
-        let mut file = fs::read(self.path(key)).ok()?;
-        let key_len = u64::from_le_bytes(file.get(..8)?.try_into().ok()?) as usize;
-        if file.get(8..8 + key_len)? != key {
-            return None;
-        }
-        Some(file.split_off(8 + key_len))
+        let (stored_key, data) = read_entry(&self.path(key))?;
+        (stored_key == key).then_some(data)
     }
 
     fn store(&self, key: &[u8], data: &[u8]) {
@@ -116,12 +120,85 @@ impl ProgramCache {
     }
 }
 
+fn read_entry(path: &Path) -> Option<(Vec<u8>, Vec<u8>)> {
+    let mut file = fs::read(path).ok()?;
+    let key_len = u64::from_le_bytes(file.get(..8)?.try_into().ok()?) as usize;
+    file.get(8..8 + key_len)?;
+    let data = file.split_off(8 + key_len);
+    file.drain(..8);
+    Some((file, data))
+}
+
+/// Compiles the programs stored by earlier runs, one per call, so the driver's compile cost is
+/// paid while the UI is idle instead of on the frame that first draws with the program.
+///
+/// AMD's Windows GL driver takes about as long to load a program binary as to compile it from
+/// source, so a cache hit on first use still stalls that frame for tens of milliseconds.
+pub(crate) struct ProgramWarmup {
+    pending: Vec<PathBuf>,
+    total: usize,
+    compiled: usize,
+    elapsed: Duration,
+    slowest: Duration,
+}
+
+impl ProgramWarmup {
+    pub(crate) fn new() -> Option<Self> {
+        let dir = CACHE.get()?.dir.as_path();
+        let pending: Vec<PathBuf> = fs::read_dir(dir)
+            .ok()?
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|path| path.extension().is_some_and(|extension| extension == "bin"))
+            .collect();
+        if pending.is_empty() {
+            return None;
+        }
+        Some(Self {
+            total: pending.len(),
+            pending,
+            compiled: 0,
+            elapsed: Duration::ZERO,
+            slowest: Duration::ZERO,
+        })
+    }
+
+    /// Returns false once every stored program has been tried.
+    pub(crate) fn compile_next(&mut self, gr_context: &mut DirectContext) -> bool {
+        let Some(path) = self.pending.pop() else {
+            return false;
+        };
+        if let Some((key, data)) = read_entry(&path) {
+            let started = Instant::now();
+            // Entries that are not SkSL (written by older builds) are rejected here and get
+            // rewritten as SkSL the next time Skia builds that program.
+            if gr_context.precompile_shader(&Data::new_copy(&key), &Data::new_copy(&data)) {
+                self.compiled += 1;
+            }
+            let took = started.elapsed();
+            self.elapsed += took;
+            self.slowest = self.slowest.max(took);
+        }
+        if self.pending.is_empty() {
+            tracing::info!(
+                total = self.total,
+                compiled = self.compiled,
+                elapsed_ms = format!("{:.1}", self.elapsed.as_secs_f64() * 1000.0),
+                slowest_ms = format!("{:.1}", self.slowest.as_secs_f64() * 1000.0),
+                "OpenGL program warm-up finished"
+            );
+        }
+        !self.pending.is_empty()
+    }
+}
+
 pub(crate) fn apply(options: &mut ContextOptions) -> Option<&'static PathBuf> {
     let dir = CACHE_DIR.get()?;
     let cache = CACHE.get_or_init(|| ProgramCache {
         vtable: &VTABLE,
         dir: dir.clone(),
     });
+    // SkSL entries are the only ones Skia can precompile, see ProgramWarmup.
+    options.shader_cache_strategy = skia_bindings::GrContextOptions_ShaderCacheStrategy::SkSL;
     let options =
         unsafe { &mut *(options as *mut ContextOptions).cast::<skia_bindings::GrContextOptions>() };
     options.fPersistentCache = (cache as *const ProgramCache)

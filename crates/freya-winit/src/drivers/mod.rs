@@ -487,6 +487,18 @@ impl GraphicsDriver {
         }
     }
 
+    /// Compiles one cached GPU program ahead of use. Returns true while more are left.
+    pub fn warm_up_program(&mut self) -> bool {
+        match self {
+            #[cfg(all(
+                any(target_os = "linux", target_os = "windows", target_os = "android"),
+                feature = "gpu"
+            ))]
+            Self::OpenGl(driver) => driver.warm_up_program(),
+            _ => false,
+        }
+    }
+
     pub fn resource_cache_usage(&self) -> Option<(usize, usize)> {
         match self {
             #[cfg(all(

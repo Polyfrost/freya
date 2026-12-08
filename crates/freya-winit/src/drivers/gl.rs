@@ -89,6 +89,8 @@ pub struct OpenGLDriver {
     framebuffer_checked: bool,
     #[cfg(target_os = "windows")]
     readback: Option<ReadbackPresenter>,
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    program_warmup: Option<crate::drivers::gl_program_cache::ProgramWarmup>,
 }
 
 impl Drop for OpenGLDriver {
@@ -275,14 +277,7 @@ impl OpenGLDriver {
             let version = unsafe { GetString(VERSION) };
             let version = (!version.is_null())
                 .then(|| unsafe { CStr::from_ptr(version.cast()) }.to_string_lossy());
-            let mut binary_formats: GLint = 0;
-            unsafe { GetIntegerv(NUM_PROGRAM_BINARY_FORMATS, &mut binary_formats) };
-            tracing::info!(
-                dir = %dir.display(),
-                ?version,
-                binary_formats,
-                "OpenGL program cache"
-            );
+            tracing::info!(dir = %dir.display(), ?version, "OpenGL program cache");
         }
 
         let mut gr_context = direct_contexts::make_gl(interface, Some(&context_options))
@@ -319,9 +314,29 @@ impl OpenGLDriver {
             framebuffer_checked: !matches!(gl_config.display(), Display::Wgl(_)),
             #[cfg(target_os = "windows")]
             readback: None,
+            #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+            program_warmup: crate::drivers::gl_program_cache::ProgramWarmup::new(),
         };
 
         Ok(driver)
+    }
+
+    /// Compiles one GL program stored by an earlier run, once the first frame is on screen.
+    /// Returns true while more are left, so the caller can come back when the UI is idle.
+    pub fn warm_up_program(&mut self) -> bool {
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        if self.last_present.is_some()
+            && let Some(warmup) = &mut self.program_warmup
+        {
+            if (self.gl_context.is_current()
+                || self.gl_context.make_current(&self.gl_surface).is_ok())
+                && warmup.compile_next(&mut self.gr_context)
+            {
+                return true;
+            }
+            self.program_warmup = None;
+        }
+        false
     }
 
     pub fn present(&mut self, window: &Window, render: impl FnOnce(&mut SkiaSurface)) {
