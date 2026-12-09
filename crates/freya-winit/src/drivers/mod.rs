@@ -396,19 +396,34 @@ impl GraphicsDriver {
                 window_attributes.clone(),
                 gpu_resource_cache_limit,
             ) {
-                Ok((driver, window)) => {
-                    let gpu_name = driver.gpu_name.as_deref().unwrap_or_default();
+                Ok((mut driver, window)) => {
+                    let gpu_name = driver.gpu_name.clone().unwrap_or_default();
 
-                    if renderer == RendererPreference::OpenGl
-                        || !gpu_name.contains("Microsoft Basic Render Driver")
-                    {
+                    if renderer == RendererPreference::OpenGl {
                         tracing::info!(gpu = %gpu_name, "Selected OpenGL renderer");
                         return (Self::OpenGl(driver), window);
                     }
 
-                    tracing::warn!(
-                        "OpenGL selected Microsoft's software renderer ({gpu_name}), using Freya's software renderer instead"
-                    );
+                    if gpu_name.contains("Microsoft Basic Render Driver") {
+                        tracing::warn!(
+                            "OpenGL selected Microsoft's software renderer ({gpu_name}), using Freya's software renderer instead"
+                        );
+                    } else if driver.draws_text() {
+                        tracing::info!(gpu = %gpu_name, "Selected OpenGL renderer");
+                        return (Self::OpenGl(driver), window);
+                    } else {
+                        tracing::warn!(
+                            gpu = %gpu_name,
+                            "OpenGL can't draw text on this driver, using the software renderer instead"
+                        );
+                        drop(driver);
+                        match software::SoftwareDriver::from_window(&window) {
+                            Ok(driver) => return (Self::Software(driver), window),
+                            Err(err) => tracing::warn!(
+                                "Software renderer on the OpenGL window failed, opening a new window: {err}"
+                            ),
+                        }
+                    }
                 }
                 Err(err) => {
                     tracing::warn!("OpenGL initialization failed, falling back to software: {err}");
@@ -443,7 +458,12 @@ impl GraphicsDriver {
             gpu_resource_cache_limit,
             transparent,
         ) {
-            Ok(driver) => return Self::OpenGl(driver),
+            Ok(mut driver) => {
+                if driver.draws_text() {
+                    return Self::OpenGl(driver);
+                }
+                tracing::warn!("OpenGL can't draw text on this driver, falling back to software");
+            }
             Err(error) => {
                 tracing::warn!("OpenGL recovery failed, falling back to software: {error}");
             }

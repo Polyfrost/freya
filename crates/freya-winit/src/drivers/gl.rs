@@ -9,15 +9,25 @@ use std::{
 };
 
 use freya_engine::prelude::{
+    Budgeted,
+    Canvas,
+    Color,
     ColorType,
     DirectContext,
+    Font,
+    FontMgr,
+    FontStyle,
     Format,
     FramebufferInfo,
+    ImageInfo,
     Interface,
+    Paint,
     Surface as SkiaSurface,
     SurfaceOrigin,
     backend_render_targets,
     direct_contexts,
+    raster_n32_premul,
+    render_target,
 };
 use gl::{
     types::*,
@@ -238,12 +248,13 @@ impl OpenGLDriver {
             }
         };
 
-        let renderer = unsafe { GetString(RENDERER) };
-        let gpu_name = (!renderer.is_null()).then(|| {
-            unsafe { CStr::from_ptr(renderer.cast()) }
-                .to_string_lossy()
-                .into_owned()
-        });
+        let gpu_name = gl_string(RENDERER);
+        tracing::info!(
+            gpu = gpu_name.as_deref().unwrap_or_default(),
+            version = gl_string(VERSION).unwrap_or_default(),
+            glsl = gl_string(SHADING_LANGUAGE_VERSION).unwrap_or_default(),
+            "Created OpenGL context"
+        );
 
         let num_samples = gl_config.num_samples() as usize;
         let stencil_size = gl_config.stencil_size() as usize;
@@ -281,6 +292,86 @@ impl OpenGLDriver {
         };
 
         Ok(driver)
+    }
+
+    pub(crate) fn draws_text(&mut self) -> bool {
+        const SIZE: i32 = 48;
+
+        if !self.gl_context.is_current() && self.gl_context.make_current(&self.gl_surface).is_err()
+        {
+            return true;
+        }
+        let mut major_version = 0;
+        unsafe { GetIntegerv(MAJOR_VERSION, &mut major_version) };
+        if major_version != 3 {
+            return true;
+        }
+
+        let Some(typeface) = FontMgr::new().legacy_make_typeface(None, FontStyle::normal()) else {
+            return true;
+        };
+        let font = Font::new(typeface, 32.0);
+        let draw = |canvas: &Canvas| {
+            canvas.clear(Color::WHITE);
+            let mut paint = Paint::default();
+            paint.set_anti_alias(true);
+            paint.set_color(Color::BLACK);
+            canvas.draw_str("H", (8, 40), &font, &paint);
+        };
+
+        let info = ImageInfo::new_n32_premul((SIZE, SIZE), None);
+        let row_bytes = info.min_row_bytes();
+        let covered_pixels = |surface: &mut SkiaSurface| {
+            let mut pixels = vec![0u8; row_bytes * SIZE as usize];
+            surface
+                .read_pixels(&info, &mut pixels, row_bytes, (0, 0))
+                .then(|| {
+                    pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter(|pixel| pixel[1] < 128)
+                        .count()
+                })
+        };
+
+        let Some(mut reference) = raster_n32_premul((SIZE, SIZE)) else {
+            return true;
+        };
+        draw(reference.canvas());
+
+        let Some(mut surface) = render_target(
+            &mut self.gr_context,
+            Budgeted::No,
+            &info,
+            None,
+            SurfaceOrigin::TopLeft,
+            None,
+            false,
+            None,
+        ) else {
+            return true;
+        };
+        draw(surface.canvas());
+        self.gr_context.flush_and_submit();
+
+        match (covered_pixels(&mut reference), covered_pixels(&mut surface)) {
+            (Some(expected), Some(drawn)) => {
+                let draws_text = expected == 0 || drawn * 2 >= expected;
+                tracing::info!(expected, drawn, "OpenGL text probe");
+                if !draws_text {
+                    tracing::warn!(
+                        expected,
+                        drawn,
+                        version = gl_string(VERSION),
+                        glsl = gl_string(SHADING_LANGUAGE_VERSION),
+                        "OpenGL dropped a test glyph"
+                    );
+                }
+                draws_text
+            }
+            _ => true,
+        }
     }
 
     pub fn present(&mut self, window: &Window, render: impl FnOnce(&mut SkiaSurface)) {
@@ -351,4 +442,13 @@ impl OpenGLDriver {
             })
             .expect("at least one OpenGL config")
     }
+}
+
+fn gl_string(name: GLenum) -> Option<String> {
+    let value = unsafe { GetString(name) };
+    (!value.is_null()).then(|| {
+        unsafe { CStr::from_ptr(value.cast()) }
+            .to_string_lossy()
+            .into_owned()
+    })
 }
