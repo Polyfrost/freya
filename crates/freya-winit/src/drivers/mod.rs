@@ -487,7 +487,6 @@ impl GraphicsDriver {
         }
     }
 
-    /// Compiles one cached GPU program ahead of use. Returns true while more are left.
     pub fn warm_up_program(&mut self) -> bool {
         match self {
             #[cfg(all(

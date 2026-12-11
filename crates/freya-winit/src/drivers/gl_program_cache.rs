@@ -129,11 +129,6 @@ fn read_entry(path: &Path) -> Option<(Vec<u8>, Vec<u8>)> {
     Some((file, data))
 }
 
-/// Compiles the programs stored by earlier runs, one per call, so the driver's compile cost is
-/// paid while the UI is idle instead of on the frame that first draws with the program.
-///
-/// AMD's Windows GL driver takes about as long to load a program binary as to compile it from
-/// source, so a cache hit on first use still stalls that frame for tens of milliseconds.
 pub(crate) struct ProgramWarmup {
     pending: Vec<PathBuf>,
     total: usize,
@@ -162,15 +157,12 @@ impl ProgramWarmup {
         })
     }
 
-    /// Returns false once every stored program has been tried.
     pub(crate) fn compile_next(&mut self, gr_context: &mut DirectContext) -> bool {
         let Some(path) = self.pending.pop() else {
             return false;
         };
         if let Some((key, data)) = read_entry(&path) {
             let started = Instant::now();
-            // Entries that are not SkSL (written by older builds) are rejected here and get
-            // rewritten as SkSL the next time Skia builds that program.
             if gr_context.precompile_shader(&Data::new_copy(&key), &Data::new_copy(&data)) {
                 self.compiled += 1;
             }
@@ -197,7 +189,6 @@ pub(crate) fn apply(options: &mut ContextOptions) -> Option<&'static PathBuf> {
         vtable: &VTABLE,
         dir: dir.clone(),
     });
-    // SkSL entries are the only ones Skia can precompile, see ProgramWarmup.
     options.shader_cache_strategy = skia_bindings::GrContextOptions_ShaderCacheStrategy::SkSL;
     let options =
         unsafe { &mut *(options as *mut ContextOptions).cast::<skia_bindings::GrContextOptions>() };

@@ -590,7 +590,6 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.process_pending_events();
-        // One program per idle turn, so input queued during a compile is handled before the next.
         let warming_up = self
             .windows
             .values_mut()

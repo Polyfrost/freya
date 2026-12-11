@@ -321,8 +321,6 @@ impl OpenGLDriver {
         Ok(driver)
     }
 
-    /// Compiles one GL program stored by an earlier run, once the first frame is on screen.
-    /// Returns true while more are left, so the caller can come back when the UI is idle.
     pub fn warm_up_program(&mut self) -> bool {
         #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
         if self.last_present.is_some()
