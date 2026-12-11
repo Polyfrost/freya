@@ -38,7 +38,6 @@ use glutin::{
         GlProfile,
         NotCurrentGlContext,
         PossiblyCurrentContext,
-        Version,
     },
     display::{
         GetGlDisplay,
@@ -188,10 +187,6 @@ impl OpenGLDriver {
         let context_attributes = [
             ContextAttributesBuilder::new()
                 .with_profile(GlProfile::Core)
-                .with_context_api(ContextApi::OpenGl(Some(Version::new(4, 6))))
-                .build(Some(window_handle)),
-            ContextAttributesBuilder::new()
-                .with_profile(GlProfile::Core)
                 .build(Some(window_handle)),
             ContextAttributesBuilder::new()
                 .with_profile(GlProfile::Compatibility)
@@ -328,7 +323,7 @@ impl OpenGLDriver {
         {
             if (self.gl_context.is_current()
                 || self.gl_context.make_current(&self.gl_surface).is_ok())
-                && warmup.compile_next(&mut self.gr_context)
+                && warmup.run(&mut self.gr_context)
             {
                 return true;
             }

@@ -85,7 +85,7 @@ freya-engine = { workspace = true, features = [
   "gl",
   "vulkan",
 ], optional = true }
-windows-sys = { version = "0.60", features = ["Win32_Graphics_Dwm"] }
+windows-sys = { version = "0.60", features = ["Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
 skia-bindings = { package = "freya-skia-bindings", version = "=0.104.0", default-features = false, optional = true }
 
 # Rendering OpenGL + Vulkan (Linux/Windows)
