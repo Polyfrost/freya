@@ -38,19 +38,26 @@ use freya_engine::prelude::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetQueueStatus,
     QS_INPUT,
+    QS_PAINT,
+};
+use winit::event_loop::EventLoopProxy;
+
+use crate::renderer::{
+    NativeEvent,
+    NativeGenericEvent,
 };
 
-/// Matches Skia's default `GrContextOptions::fRuntimeProgramCacheSize`; programs past it would be
-/// evicted from the runtime cache again, so warming them up is wasted work.
 const MAX_ENTRIES: usize = 256;
 const WARMUP_BUDGET: Duration = Duration::from_millis(4);
 const ENTRY_EXTENSION: &str = "bin";
 
 static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static CACHE: OnceLock<ProgramCache> = OnceLock::new();
+static PROXY: OnceLock<EventLoopProxy<NativeEvent>> = OnceLock::new();
 
-pub(crate) fn set_dir(dir: PathBuf) {
+pub(crate) fn set_dir(dir: PathBuf, proxy: EventLoopProxy<NativeEvent>) {
     let _ = CACHE_DIR.set(dir);
+    let _ = PROXY.set(proxy);
 }
 
 /// A Rust implementation of `GrContextOptions::PersistentCache`.
@@ -122,7 +129,6 @@ unsafe fn borrow_data(data: *const c_void) -> ManuallyDrop<Data> {
     unsafe { mem::transmute::<*const c_void, ManuallyDrop<Data>>(data) }
 }
 
-/// FNV-1a, so file names stay the same across Rust versions.
 fn hash_key(key: &[u8]) -> u64 {
     key.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
@@ -182,9 +188,10 @@ struct Entry {
     data: Vec<u8>,
 }
 
-fn scan(dir: &Path, sender: mpsc::Sender<Entry>) {
+fn scan(dir: &Path) -> Vec<Entry> {
+    let mut entries = Vec::new();
     let Ok(read_dir) = fs::read_dir(dir) else {
-        return;
+        return entries;
     };
     let mut paths: Vec<(SystemTime, PathBuf)> = read_dir
         .filter_map(|entry| {
@@ -217,18 +224,26 @@ fn scan(dir: &Path, sender: mpsc::Sender<Entry>) {
             expected
         };
         kept += 1;
-        if sender.send(Entry { path, key, data }).is_err() {
-            return;
-        }
+        entries.push(Entry { path, key, data });
     }
+    entries.reverse();
+    entries
 }
 
-fn input_pending() -> bool {
-    unsafe { GetQueueStatus(QS_INPUT) >> 16 != 0 }
+fn input_or_paint_pending() -> bool {
+    unsafe { GetQueueStatus(QS_INPUT | QS_PAINT) >> 16 != 0 }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WarmupState {
+    Compiling,
+    Idle,
+    Done,
 }
 
 pub(crate) struct ProgramWarmup {
-    entries: Receiver<Entry>,
+    scanned: Receiver<Vec<Entry>>,
+    pending: Vec<Entry>,
     total: usize,
     compiled: usize,
     elapsed: Duration,
@@ -238,13 +253,19 @@ pub(crate) struct ProgramWarmup {
 impl ProgramWarmup {
     pub(crate) fn new() -> Option<Self> {
         let dir = CACHE.get()?.dir.clone();
-        let (sender, entries) = mpsc::channel();
+        let proxy = PROXY.get()?.clone();
+        let (sender, scanned) = mpsc::channel();
         thread::Builder::new()
             .name("gl-program-cache".into())
-            .spawn(move || scan(&dir, sender))
+            .spawn(move || {
+                if sender.send(scan(&dir)).is_ok() {
+                    let _ = proxy.send_event(NativeEvent::Generic(NativeGenericEvent::PollFutures));
+                }
+            })
             .ok()?;
         Some(Self {
-            entries,
+            scanned,
+            pending: Vec::new(),
             total: 0,
             compiled: 0,
             elapsed: Duration::ZERO,
@@ -252,16 +273,26 @@ impl ProgramWarmup {
         })
     }
 
-    pub(crate) fn run(&mut self, gr_context: &mut DirectContext) -> bool {
-        let started = Instant::now();
-        while started.elapsed() < WARMUP_BUDGET && !input_pending() {
-            let entry = match self.entries.try_recv() {
-                Ok(entry) => entry,
-                Err(TryRecvError::Empty) => return true,
+    pub(crate) fn run(&mut self, gr_context: &mut DirectContext) -> WarmupState {
+        if self.pending.is_empty() {
+            match self.scanned.try_recv() {
+                Ok(entries) => self.pending = entries,
+                Err(TryRecvError::Empty) => return WarmupState::Idle,
                 Err(TryRecvError::Disconnected) => {
                     self.finish();
-                    return false;
+                    return WarmupState::Done;
                 }
+            }
+        }
+
+        let started = Instant::now();
+        while started.elapsed() < WARMUP_BUDGET {
+            if input_or_paint_pending() {
+                return WarmupState::Idle;
+            }
+            let Some(entry) = self.pending.pop() else {
+                self.finish();
+                return WarmupState::Done;
             };
             self.total += 1;
             let compile_started = Instant::now();
@@ -276,7 +307,7 @@ impl ProgramWarmup {
                 let _ = fs::remove_file(&entry.path);
             }
         }
-        true
+        WarmupState::Compiling
     }
 
     fn finish(&self) {

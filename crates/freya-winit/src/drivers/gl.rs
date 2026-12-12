@@ -321,13 +321,19 @@ impl OpenGLDriver {
         if self.last_present.is_some()
             && let Some(warmup) = &mut self.program_warmup
         {
-            if (self.gl_context.is_current()
-                || self.gl_context.make_current(&self.gl_surface).is_ok())
-                && warmup.run(&mut self.gr_context)
+            use crate::drivers::gl_program_cache::WarmupState;
+
+            let state = if self.gl_context.is_current()
+                || self.gl_context.make_current(&self.gl_surface).is_ok()
             {
-                return true;
+                warmup.run(&mut self.gr_context)
+            } else {
+                WarmupState::Done
+            };
+            if state == WarmupState::Done {
+                self.program_warmup = None;
             }
-            self.program_warmup = None;
+            return state == WarmupState::Compiling;
         }
         false
     }
@@ -340,8 +346,14 @@ impl OpenGLDriver {
         #[cfg(target_os = "windows")]
         if !self.framebuffer_checked && window.is_visible() != Some(false) {
             self.framebuffer_checked = true;
-            if ReadbackPresenter::is_supported() && !self.default_framebuffer_takes_draws() {
-                self.start_readback(window);
+            if BindFramebuffer::is_loaded() && !self.default_framebuffer_takes_draws() {
+                if ReadbackPresenter::is_supported() {
+                    self.start_readback(window);
+                } else {
+                    tracing::error!(
+                        "OpenGL window framebuffer drops every draw and readback is unsupported"
+                    );
+                }
             }
         }
 
