@@ -4,8 +4,15 @@ use std::{
     ffi::{
         CStr,
         CString,
+        c_void,
     },
+    mem::transmute,
     num::NonZeroU32,
+    ptr::null_mut,
+    sync::atomic::{
+        AtomicPtr,
+        Ordering,
+    },
 };
 
 use freya_engine::prelude::{
@@ -189,15 +196,14 @@ impl OpenGLDriver {
                 .build(Some(window_handle)),
         ];
 
+        let create_context = |attributes| {
+            unsafe { gl_config.display().create_context(gl_config, attributes) }
+                .inspect_err(|error| tracing::warn!("Failed to create an OpenGL context: {error}"))
+                .ok()
+        };
         let not_current_gl_context = context_attributes
             .iter()
-            .find_map(|attributes| {
-                unsafe { gl_config.display().create_context(gl_config, attributes) }
-                    .inspect_err(|error| {
-                        tracing::warn!("Failed to create an OpenGL context: {error}")
-                    })
-                    .ok()
-            })
+            .find_map(create_context)
             .ok_or("could not create an OpenGL context with any profile")?;
 
         let size = window.inner_size();
@@ -214,7 +220,35 @@ impl OpenGLDriver {
                 .create_window_surface(gl_config, &attrs)?
         };
 
-        let gl_context = not_current_gl_context.make_current(&gl_surface)?;
+        let load_gl = || {
+            load_with(|s| {
+                gl_config
+                    .display()
+                    .get_proc_address(CString::new(s).unwrap().as_c_str())
+            })
+        };
+
+        let mut gl_context = not_current_gl_context.make_current(&gl_surface)?;
+        load_gl();
+
+        let terascale = is_terascale();
+        if terascale {
+            let mut profile_mask = 0;
+            unsafe { GetIntegerv(CONTEXT_PROFILE_MASK, &mut profile_mask) };
+            if profile_mask as GLenum & CONTEXT_CORE_PROFILE_BIT != 0 {
+                match create_context(&context_attributes[1]) {
+                    Some(context) => {
+                        gl_context = context.make_current(&gl_surface)?;
+                        load_gl();
+                    }
+                    None => tracing::warn!("TeraScale: no compatibility context"),
+                }
+            }
+            tracing::warn!(
+                version = gl_string(VERSION).unwrap_or_default(),
+                "TeraScale: reporting GLSL 1.20 to Skia"
+            );
+        }
 
         if let Err(error) =
             gl_surface.set_swap_interval(&gl_context, SwapInterval::Wait(NonZeroU32::MIN))
@@ -222,18 +256,18 @@ impl OpenGLDriver {
             tracing::warn!("Failed to enable OpenGL vsync: {error}");
         }
 
-        load_with(|s| {
-            gl_config
-                .display()
-                .get_proc_address(CString::new(s).unwrap().as_c_str())
-        });
         let interface = Interface::new_load_with(|name| {
             if name == "eglGetCurrentDisplay" {
                 return std::ptr::null();
             }
-            gl_config
+            let address = gl_config
                 .display()
-                .get_proc_address(CString::new(name).unwrap().as_c_str())
+                .get_proc_address(CString::new(name).unwrap().as_c_str());
+            if terascale && name == "glGetString" && !address.is_null() {
+                REAL_GET_STRING.store(address.cast_mut(), Ordering::Relaxed);
+                return get_string_glsl_120 as *const c_void;
+            }
+            address
         })
         .ok_or("could not create OpenGL interface")?;
 
@@ -442,6 +476,32 @@ impl OpenGLDriver {
             })
             .expect("at least one OpenGL config")
     }
+}
+
+static REAL_GET_STRING: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+
+extern "system" fn get_string_glsl_120(name: GLenum) -> *const GLubyte {
+    if name == SHADING_LANGUAGE_VERSION {
+        return c"1.20".as_ptr().cast();
+    }
+    let real: extern "system" fn(GLenum) -> *const GLubyte =
+        unsafe { transmute(REAL_GET_STRING.load(Ordering::Relaxed)) };
+    real(name)
+}
+
+fn is_terascale() -> bool {
+    let (Some(vendor), Some(renderer)) = (gl_string(VENDOR), gl_string(RENDERER)) else {
+        return false;
+    };
+    if !vendor.starts_with("ATI") {
+        return false;
+    }
+    let Some((_, model)) = renderer.split_once("Radeon ") else {
+        return false;
+    };
+    let model = model.strip_prefix("HD ").unwrap_or(model);
+    let digits: String = model.chars().take_while(char::is_ascii_digit).collect();
+    digits.len() == 4 && matches!(digits.as_bytes()[0], b'2'..=b'4')
 }
 
 fn gl_string(name: GLenum) -> Option<String> {
