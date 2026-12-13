@@ -18,6 +18,7 @@ use freya_engine::prelude::{
     SurfaceOrigin,
     backend_render_targets,
     direct_contexts,
+    gpu::ContextOptions,
 };
 use gl::{
     types::*,
@@ -87,6 +88,8 @@ pub struct OpenGLDriver {
     framebuffer_checked: bool,
     #[cfg(target_os = "windows")]
     readback: Option<ReadbackPresenter>,
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    program_warmup: Option<crate::drivers::gl_program_cache::ProgramWarmup>,
 }
 
 impl Drop for OpenGLDriver {
@@ -262,7 +265,17 @@ impl OpenGLDriver {
         let num_samples = gl_config.num_samples() as usize;
         let stencil_size = gl_config.stencil_size() as usize;
 
-        let mut gr_context = direct_contexts::make_gl(interface, None)
+        #[allow(unused_mut)]
+        let mut context_options = ContextOptions::default();
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        if let Some(dir) = crate::drivers::gl_program_cache::apply(&mut context_options) {
+            let version = unsafe { GetString(VERSION) };
+            let version = (!version.is_null())
+                .then(|| unsafe { CStr::from_ptr(version.cast()) }.to_string_lossy());
+            tracing::info!(dir = %dir.display(), ?version, "OpenGL program cache");
+        }
+
+        let mut gr_context = direct_contexts::make_gl(interface, Some(&context_options))
             .ok_or("could not create OpenGL direct context")?;
 
         gr_context.set_resource_cache_limit(gpu_resource_cache_limit);
@@ -296,9 +309,33 @@ impl OpenGLDriver {
             framebuffer_checked: !matches!(gl_config.display(), Display::Wgl(_)),
             #[cfg(target_os = "windows")]
             readback: None,
+            #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+            program_warmup: crate::drivers::gl_program_cache::ProgramWarmup::new(),
         };
 
         Ok(driver)
+    }
+
+    pub fn warm_up_program(&mut self) -> bool {
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        if self.last_present.is_some()
+            && let Some(warmup) = &mut self.program_warmup
+        {
+            use crate::drivers::gl_program_cache::WarmupState;
+
+            let state = if self.gl_context.is_current()
+                || self.gl_context.make_current(&self.gl_surface).is_ok()
+            {
+                warmup.run(&mut self.gr_context)
+            } else {
+                WarmupState::Done
+            };
+            if state == WarmupState::Done {
+                self.program_warmup = None;
+            }
+            return state == WarmupState::Compiling;
+        }
+        false
     }
 
     pub fn present(&mut self, window: &Window, render: impl FnOnce(&mut SkiaSurface)) {
