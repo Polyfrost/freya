@@ -309,8 +309,14 @@ impl OpenGLDriver {
         #[cfg(target_os = "windows")]
         if !self.framebuffer_checked && window.is_visible() != Some(false) {
             self.framebuffer_checked = true;
-            if ReadbackPresenter::is_supported() && !self.default_framebuffer_takes_draws() {
-                self.start_readback(window);
+            if BindFramebuffer::is_loaded() && !self.default_framebuffer_takes_draws() {
+                if ReadbackPresenter::is_supported() {
+                    self.start_readback(window);
+                } else {
+                    tracing::error!(
+                        "OpenGL window framebuffer drops every draw and readback is unsupported"
+                    );
+                }
             }
         }
 
