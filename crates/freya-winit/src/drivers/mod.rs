@@ -145,6 +145,13 @@
 //                             +---------------------+
 //                             |        OpenGL       |
 //                             +---------------------+
+//                                        | failure or a software-only OpenGL,
+//                                        | Auto only, Vulkan not tried yet
+//                                        v
+//                             +---------------------+
+//                             |        Vulkan       |
+//                             |    iGPU preferred   |
+//                             +---------------------+
 //                                        | failure
 //                                        v
 //                             +---------------------+
@@ -278,6 +285,13 @@ fn wait_for_display(window: &dyn Window, last_present: &mut Option<std::time::In
     *last_present = Some(Instant::now());
 }
 
+/// Windows hands out its own software rasterizers when no GPU driver provides
+/// OpenGL: "GDI Generic" (OpenGL 1.1) and "Microsoft Basic Render Driver".
+#[cfg(all(any(target_os = "linux", target_os = "windows"), feature = "gpu"))]
+fn is_software_gl(gpu_name: &str) -> bool {
+    gpu_name.contains("Microsoft Basic Render Driver") || gpu_name.contains("GDI Generic")
+}
+
 /// Unrecoverable graphics error requiring a driver rebuild.
 #[derive(Debug)]
 // Used by the Vulkan driver.
@@ -404,19 +418,40 @@ impl GraphicsDriver {
                 Ok((driver, window)) => {
                     let gpu_name = driver.gpu_name.as_deref().unwrap_or_default();
 
-                    if renderer == RendererPreference::OpenGl
-                        || !gpu_name.contains("Microsoft Basic Render Driver")
-                    {
+                    if renderer == RendererPreference::OpenGl || !is_software_gl(gpu_name) {
                         tracing::info!(gpu = %gpu_name, "Selected OpenGL renderer");
                         return Ok((Self::OpenGl(driver), window));
                     }
 
                     tracing::warn!(
-                        "OpenGL selected Microsoft's software renderer ({gpu_name}), using Freya's software renderer instead"
+                        "OpenGL selected Microsoft's software renderer ({gpu_name}), falling back"
                     );
                 }
                 Err(err) => {
-                    tracing::warn!("OpenGL initialization failed, falling back to software: {err}");
+                    tracing::warn!("OpenGL initialization failed, falling back: {err}");
+                }
+            }
+
+            // A GPU whose driver ships no OpenGL ICD (or a broken one) can still
+            // have a working Vulkan driver
+            #[cfg(target_os = "windows")]
+            if renderer == RendererPreference::Auto {
+                match vulkan::VulkanDriver::new(
+                    event_loop,
+                    window_attributes.clone(),
+                    gpu_resource_cache_limit,
+                    renderer.gpu_preference(),
+                    &mut graphics_context.vulkan,
+                ) {
+                    Ok((driver, window)) => {
+                        tracing::info!(gpu = %driver.gpu_name(), "Selected Vulkan renderer");
+                        return Ok((Self::Vulkan(driver), window));
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            "Vulkan initialization failed, falling back to software: {err}"
+                        );
+                    }
                 }
             }
         }
