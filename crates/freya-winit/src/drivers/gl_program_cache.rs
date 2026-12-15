@@ -5,8 +5,13 @@ use std::{
         self,
         ManuallyDrop,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::{
+        Mutex,
+        Once,
         OnceLock,
         mpsc::{
             self,
@@ -47,24 +52,43 @@ use crate::{
 const WARMUP_BUDGET: Duration = Duration::from_millis(4);
 
 static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
+static PROXY: Mutex<Option<EventLoopProxy<NativeEvent>>> = Mutex::new(None);
+static START: Once = Once::new();
 static CACHE: ProgramCache = ProgramCache { vtable: &VTABLE };
 static ENTRIES: OnceLock<Entries> = OnceLock::new();
 static WRITER: OnceLock<Sender<Write>> = OnceLock::new();
 
 pub(crate) fn set_dir(dir: PathBuf, proxy: EventLoopProxy<NativeEvent>) {
-    let dir = dir.join(gl_program_store::SUBDIR);
-    if CACHE_DIR.set(dir.clone()).is_err() {
-        return;
+    if CACHE_DIR.set(dir.join(gl_program_store::SUBDIR)).is_ok() {
+        *PROXY.lock().unwrap_or_else(|error| error.into_inner()) = Some(proxy);
     }
-    let (sender, writes) = mpsc::channel();
-    let _ = WRITER.set(sender);
-    let _ = thread::Builder::new()
-        .name("gl-program-cache".into())
-        .spawn(move || {
-            let entries = ENTRIES.get_or_init(|| gl_program_store::scan(&dir));
-            let _ = proxy.send_event(NativeEvent::Generic(NativeGenericEvent::PollFutures));
-            gl_program_store::write_loop(&dir, entries, writes);
-        });
+}
+
+fn start(dir: &'static Path) {
+    START.call_once(|| {
+        let Some(proxy) = PROXY
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+        else {
+            return;
+        };
+        let (sender, writes) = mpsc::channel();
+        let _ = WRITER.set(sender);
+        let _ = thread::Builder::new()
+            .name("gl-program-cache".into())
+            .spawn(move || {
+                let entries = ENTRIES.get_or_init(|| gl_program_store::scan(dir));
+                let _ = proxy.send_event(NativeEvent::Generic(NativeGenericEvent::PollFutures));
+                gl_program_store::write_loop(dir, entries, writes);
+            });
+    });
+}
+
+pub(crate) fn wanted(vendor: &str) -> bool {
+    vendor.starts_with("ATI Technologies")
+        || vendor.starts_with("AMD")
+        || vendor.starts_with("Advanced Micro Devices")
 }
 
 #[repr(C)]
@@ -153,15 +177,14 @@ pub(crate) struct ProgramWarmup {
 }
 
 impl ProgramWarmup {
-    pub(crate) fn new() -> Option<Self> {
-        CACHE_DIR.get()?;
-        Some(Self {
+    pub(crate) fn new() -> Self {
+        Self {
             entries: None,
             total: 0,
             compiled: 0,
             elapsed: Duration::ZERO,
             slowest: Duration::ZERO,
-        })
+        }
     }
 
     pub(crate) fn run(&mut self, gr_context: &mut DirectContext) -> WarmupState {
@@ -209,8 +232,12 @@ impl ProgramWarmup {
     }
 }
 
-pub(crate) fn apply(options: &mut ContextOptions) -> Option<&'static PathBuf> {
+pub(crate) fn apply(options: &mut ContextOptions, vendor: &str) -> Option<&'static PathBuf> {
+    if !wanted(vendor) {
+        return None;
+    }
     let dir = CACHE_DIR.get()?;
+    start(dir.as_path());
     options.shader_cache_strategy = skia_bindings::GrContextOptions_ShaderCacheStrategy::SkSL;
     let options =
         unsafe { &mut *(options as *mut ContextOptions).cast::<skia_bindings::GrContextOptions>() };

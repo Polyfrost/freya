@@ -268,12 +268,21 @@ impl OpenGLDriver {
         #[allow(unused_mut)]
         let mut context_options = ContextOptions::default();
         #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-        if let Some(dir) = crate::drivers::gl_program_cache::apply(&mut context_options) {
-            let version = unsafe { GetString(VERSION) };
-            let version = (!version.is_null())
-                .then(|| unsafe { CStr::from_ptr(version.cast()) }.to_string_lossy());
-            tracing::info!(dir = %dir.display(), ?version, "OpenGL program cache");
-        }
+        let program_warmup = {
+            let vendor = unsafe { GetString(VENDOR) };
+            let vendor = if vendor.is_null() {
+                Default::default()
+            } else {
+                unsafe { CStr::from_ptr(vendor.cast()) }.to_string_lossy()
+            };
+            crate::drivers::gl_program_cache::apply(&mut context_options, &vendor).map(|dir| {
+                let version = unsafe { GetString(VERSION) };
+                let version = (!version.is_null())
+                    .then(|| unsafe { CStr::from_ptr(version.cast()) }.to_string_lossy());
+                tracing::info!(dir = %dir.display(), %vendor, ?version, "OpenGL program cache");
+                crate::drivers::gl_program_cache::ProgramWarmup::new()
+            })
+        };
 
         let mut gr_context = direct_contexts::make_gl(interface, Some(&context_options))
             .ok_or("could not create OpenGL direct context")?;
@@ -310,7 +319,7 @@ impl OpenGLDriver {
             #[cfg(target_os = "windows")]
             readback: None,
             #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-            program_warmup: crate::drivers::gl_program_cache::ProgramWarmup::new(),
+            program_warmup,
         };
 
         Ok(driver)
