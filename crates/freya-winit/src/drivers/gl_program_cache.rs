@@ -52,6 +52,7 @@ use crate::{
 const WARMUP_BUDGET: Duration = Duration::from_millis(4);
 
 static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
+static DEVICE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static PROXY: Mutex<Option<EventLoopProxy<NativeEvent>>> = Mutex::new(None);
 static START: Once = Once::new();
 static CACHE: ProgramCache = ProgramCache { vtable: &VTABLE };
@@ -232,11 +233,22 @@ impl ProgramWarmup {
     }
 }
 
-pub(crate) fn apply(options: &mut ContextOptions, vendor: &str) -> Option<&'static PathBuf> {
+pub(crate) fn apply(
+    options: &mut ContextOptions,
+    vendor: &str,
+    renderer: &str,
+    version: &str,
+) -> Option<&'static PathBuf> {
     if !wanted(vendor) {
         return None;
     }
-    let dir = CACHE_DIR.get()?;
+    let device_dir = CACHE_DIR
+        .get()?
+        .join(gl_program_store::device_dir_name(vendor, renderer, version));
+    let dir = DEVICE_DIR.get_or_init(|| device_dir.clone());
+    if *dir != device_dir {
+        return None;
+    }
     start(dir.as_path());
     options.shader_cache_strategy = skia_bindings::GrContextOptions_ShaderCacheStrategy::SkSL;
     let options =

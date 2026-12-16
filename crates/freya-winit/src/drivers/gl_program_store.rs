@@ -33,6 +33,13 @@ fn hash(bytes: &[u8]) -> u64 {
     })
 }
 
+pub(crate) fn device_dir_name(vendor: &str, renderer: &str, version: &str) -> String {
+    format!(
+        "{:016x}",
+        hash([vendor, renderer, version].join("\0").as_bytes())
+    )
+}
+
 fn entry_path(dir: &Path, key: &[u8]) -> PathBuf {
     dir.join(format!("{:016x}.{ENTRY_EXTENSION}", hash(key)))
 }
@@ -178,6 +185,27 @@ mod tests {
             .set_modified(modified)
             .unwrap();
         path
+    }
+
+    #[test]
+    fn device_dir_name_differs_per_device_and_driver() {
+        let base = device_dir_name("AMD", "Radeon RX 7800 XT", "4.6.0 24.10.1");
+        assert_eq!(
+            base,
+            device_dir_name("AMD", "Radeon RX 7800 XT", "4.6.0 24.10.1")
+        );
+        assert_ne!(
+            base,
+            device_dir_name("AMD", "Radeon RX 6600", "4.6.0 24.10.1")
+        );
+        assert_ne!(
+            base,
+            device_dir_name("AMD", "Radeon RX 7800 XT", "4.6.0 24.12.1")
+        );
+        assert_ne!(
+            device_dir_name("ab", "c", ""),
+            device_dir_name("a", "bc", "")
+        );
     }
 
     #[test]

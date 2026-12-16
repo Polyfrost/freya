@@ -88,7 +88,7 @@ pub struct OpenGLDriver {
     framebuffer_checked: bool,
     #[cfg(target_os = "windows")]
     readback: Option<ReadbackPresenter>,
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
     program_warmup: Option<crate::drivers::gl_program_cache::ProgramWarmup>,
 }
 
@@ -267,19 +267,29 @@ impl OpenGLDriver {
 
         #[allow(unused_mut)]
         let mut context_options = ContextOptions::default();
-        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
         let program_warmup = {
-            let vendor = unsafe { GetString(VENDOR) };
-            let vendor = if vendor.is_null() {
-                Default::default()
-            } else {
-                unsafe { CStr::from_ptr(vendor.cast()) }.to_string_lossy()
+            let gl_string = |name| {
+                let value = unsafe { GetString(name) };
+                if value.is_null() {
+                    String::new()
+                } else {
+                    unsafe { CStr::from_ptr(value.cast()) }
+                        .to_string_lossy()
+                        .into_owned()
+                }
             };
-            crate::drivers::gl_program_cache::apply(&mut context_options, &vendor).map(|dir| {
-                let version = unsafe { GetString(VERSION) };
-                let version = (!version.is_null())
-                    .then(|| unsafe { CStr::from_ptr(version.cast()) }.to_string_lossy());
-                tracing::info!(dir = %dir.display(), %vendor, ?version, "OpenGL program cache");
+            let vendor = gl_string(VENDOR);
+            let renderer = gl_string(RENDERER);
+            let version = gl_string(VERSION);
+            crate::drivers::gl_program_cache::apply(
+                &mut context_options,
+                &vendor,
+                &renderer,
+                &version,
+            )
+            .map(|dir| {
+                tracing::info!(dir = %dir.display(), %vendor, %renderer, %version, "OpenGL program cache");
                 crate::drivers::gl_program_cache::ProgramWarmup::new()
             })
         };
@@ -318,7 +328,7 @@ impl OpenGLDriver {
             framebuffer_checked: !matches!(gl_config.display(), Display::Wgl(_)),
             #[cfg(target_os = "windows")]
             readback: None,
-            #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+            #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
             program_warmup,
         };
 
@@ -326,7 +336,7 @@ impl OpenGLDriver {
     }
 
     pub fn warm_up_program(&mut self) -> bool {
-        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
         if self.last_present.is_some()
             && let Some(warmup) = &mut self.program_warmup
         {

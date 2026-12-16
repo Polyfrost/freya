@@ -211,11 +211,21 @@
     feature = "gpu"
 ))]
 mod gl;
-#[cfg(all(target_os = "windows", target_arch = "x86_64", feature = "gpu"))]
+#[cfg(all(
+    target_os = "windows",
+    target_arch = "x86_64",
+    target_env = "msvc",
+    feature = "gpu"
+))]
 pub(crate) mod gl_program_cache;
 #[cfg(any(
     test,
-    all(target_os = "windows", target_arch = "x86_64", feature = "gpu")
+    all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        target_env = "msvc",
+        feature = "gpu"
+    )
 ))]
 mod gl_program_store;
 #[cfg(all(target_os = "windows", feature = "gpu"))]
