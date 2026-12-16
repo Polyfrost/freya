@@ -590,6 +590,10 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.process_pending_events();
+        let mut warming_up = false;
+        for app in self.windows.values_mut() {
+            warming_up |= app.driver.warm_up_program();
+        }
         if !matches!(event_loop.control_flow(), ControlFlow::Poll) {
             let deadline = self
                 .windows
@@ -597,6 +601,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                 .filter_map(|app| app.event_buffer.deadline())
                 .min();
             event_loop.set_control_flow(match deadline {
+                _ if warming_up => ControlFlow::WaitUntil(Instant::now()),
                 Some(deadline) => ControlFlow::WaitUntil(deadline),
                 None => ControlFlow::Wait,
             });
