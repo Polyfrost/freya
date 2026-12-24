@@ -18,6 +18,7 @@ use freya_engine::prelude::{
     SurfaceOrigin,
     backend_render_targets,
     direct_contexts,
+    gpu::ContextOptions,
 };
 use gl::{
     types::*,
@@ -81,6 +82,8 @@ pub struct OpenGLDriver {
     pub(crate) gpu_name: Option<String>,
     #[cfg(target_os = "windows")]
     last_present: Option<Instant>,
+    #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+    program_warmup: Option<crate::drivers::gl_program_cache::ProgramWarmup>,
 }
 
 impl Drop for OpenGLDriver {
@@ -268,7 +271,36 @@ impl OpenGLDriver {
         let num_samples = gl_config.num_samples() as usize;
         let stencil_size = gl_config.stencil_size() as usize;
 
-        let mut gr_context = direct_contexts::make_gl(interface, None)
+        #[allow(unused_mut)]
+        let mut context_options = ContextOptions::default();
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        let program_warmup = {
+            let gl_string = |name| {
+                let value = unsafe { GetString(name) };
+                if value.is_null() {
+                    String::new()
+                } else {
+                    unsafe { CStr::from_ptr(value.cast()) }
+                        .to_string_lossy()
+                        .into_owned()
+                }
+            };
+            let vendor = gl_string(VENDOR);
+            let renderer = gl_string(RENDERER);
+            let version = gl_string(VERSION);
+            crate::drivers::gl_program_cache::apply(
+                &mut context_options,
+                &vendor,
+                &renderer,
+                &version,
+            )
+            .map(|dir| {
+                tracing::info!(dir = %dir.display(), %vendor, %renderer, %version, "OpenGL program cache");
+                crate::drivers::gl_program_cache::ProgramWarmup::new()
+            })
+        };
+
+        let mut gr_context = direct_contexts::make_gl(interface, Some(&context_options))
             .ok_or("could not create OpenGL direct context")?;
 
         gr_context.set_resource_cache_limit(gpu_resource_cache_limit);
@@ -298,9 +330,33 @@ impl OpenGLDriver {
             gpu_name,
             #[cfg(target_os = "windows")]
             last_present: None,
+            #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+            program_warmup,
         };
 
         Ok(driver)
+    }
+
+    pub fn warm_up_program(&mut self) -> bool {
+        #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+        if self.last_present.is_some()
+            && let Some(warmup) = &mut self.program_warmup
+        {
+            use crate::drivers::gl_program_cache::WarmupState;
+
+            let state = if self.gl_context.is_current()
+                || self.gl_context.make_current(&self.gl_surface).is_ok()
+            {
+                warmup.run(&mut self.gr_context)
+            } else {
+                WarmupState::Done
+            };
+            if state == WarmupState::Done {
+                self.program_warmup = None;
+            }
+            return state == WarmupState::Compiling;
+        }
+        false
     }
 
     pub fn present(&mut self, window: &dyn Window, render: impl FnOnce(&mut SkiaSurface)) {

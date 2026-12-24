@@ -780,6 +780,14 @@ impl WinitRenderer {
 
     fn update_control_flow(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.process_pending_updates(event_loop);
+        let mut warming_up = false;
+        for driver in self
+            .windows
+            .values_mut()
+            .filter_map(|app| app.driver.as_mut())
+        {
+            warming_up |= driver.warm_up_program();
+        }
         if !matches!(event_loop.control_flow(), ControlFlow::Poll) {
             let deadline = self
                 .windows
@@ -787,6 +795,7 @@ impl WinitRenderer {
                 .filter_map(|app| app.event_buffer.deadline())
                 .min();
             event_loop.set_control_flow(match deadline {
+                _ if warming_up => ControlFlow::WaitUntil(Instant::now()),
                 Some(deadline) => ControlFlow::WaitUntil(deadline),
                 None => ControlFlow::Wait,
             });
