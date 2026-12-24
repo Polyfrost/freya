@@ -48,7 +48,8 @@
 //!
 //! ### Software (all platforms)
 //!
-//! CPU-based rendering used as a last-resort fallback when no GPU backend could be initialized.
+//! CPU-based rendering used as a last-resort fallback when no GPU backend could be initialized,
+//! or when an AMD OpenGL driver on Windows cannot draw to the window.
 //! You can also force it at runtime:
 //!
 //! ```sh

@@ -191,6 +191,7 @@
 //                                +-----------+ +-----------+           +----------+
 //
 // After a driver failure, keep the window and try OpenGL, then software, without retrying Vulkan.
+// If OpenGL cannot draw to the window (seen with AMD on Windows), go straight to software.
 //
 //                          +-------------------+
 //   Linux/Windows/Android  | Existing window   |  other platforms / no gpu
@@ -211,8 +212,6 @@
     feature = "gpu"
 ))]
 mod gl;
-#[cfg(all(target_os = "windows", feature = "gpu"))]
-mod gl_readback;
 #[cfg(all(target_os = "macos", feature = "gpu"))]
 mod metal;
 mod software;
@@ -279,7 +278,7 @@ fn wait_for_display(window: &dyn Window, last_present: &mut Option<std::time::In
 
 /// Unrecoverable graphics error requiring a driver rebuild.
 #[derive(Debug)]
-// Used by the Vulkan driver.
+// Used by the Vulkan and OpenGL drivers.
 #[cfg_attr(
     not(all(any(target_os = "linux", target_os = "windows"), feature = "gpu")),
     allow(dead_code)
@@ -287,6 +286,8 @@ fn wait_for_display(window: &dyn Window, last_present: &mut Option<std::time::In
 pub enum DriverError {
     DeviceLost,
     OutOfMemory,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    DeadFramebuffer,
 }
 
 /// Shared Vulkan context.
@@ -426,7 +427,7 @@ impl GraphicsDriver {
         (Self::Software(driver), window)
     }
 
-    /// Rebuild the driver on the existing window, skipping Vulkan.
+    /// Rebuild the driver on the existing window, skipping Vulkan, and OpenGL if it caused `error`.
     #[cfg_attr(
         any(target_os = "macos", not(feature = "gpu")),
         allow(unused_variables)
@@ -436,20 +437,23 @@ impl GraphicsDriver {
         window: &dyn Window,
         gpu_resource_cache_limit: usize,
         transparent: bool,
+        error: DriverError,
     ) -> Self {
         #[cfg(all(
             any(target_os = "linux", target_os = "windows", target_os = "android"),
             feature = "gpu"
         ))]
-        match gl::OpenGLDriver::from_window(
-            event_loop,
-            window,
-            gpu_resource_cache_limit,
-            transparent,
-        ) {
-            Ok(driver) => return Self::OpenGl(driver),
-            Err(error) => {
-                tracing::warn!("OpenGL recovery failed, falling back to software: {error}");
+        if !matches!(error, DriverError::DeadFramebuffer) {
+            match gl::OpenGLDriver::from_window(
+                event_loop,
+                window,
+                gpu_resource_cache_limit,
+                transparent,
+            ) {
+                Ok(driver) => return Self::OpenGl(driver),
+                Err(error) => {
+                    tracing::warn!("OpenGL recovery failed, falling back to software: {error}");
+                }
             }
         }
 
@@ -469,10 +473,7 @@ impl GraphicsDriver {
                 any(target_os = "linux", target_os = "windows", target_os = "android"),
                 feature = "gpu"
             ))]
-            Self::OpenGl(gl) => {
-                gl.present(window, render);
-                Ok(())
-            }
+            Self::OpenGl(gl) => gl.present(window, render),
             #[cfg(all(target_os = "macos", feature = "gpu"))]
             Self::Metal(mtl) => {
                 mtl.present(size, window, render);
