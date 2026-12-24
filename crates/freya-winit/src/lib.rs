@@ -152,6 +152,16 @@ fn launch_inner(mut launch_config: LaunchConfig) {
         global_tasks.spawn(task(LaunchProxy(proxy.clone())));
     }
 
+    #[cfg(all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        target_env = "msvc",
+        feature = "gpu"
+    ))]
+    if let Some(dir) = launch_config.shader_cache_dir.take() {
+        crate::drivers::gl_program_cache::set_dir(dir, proxy.clone());
+    }
+
     let mut renderer = WinitRenderer {
         windows: HashMap::default(),
         global_contexts,
