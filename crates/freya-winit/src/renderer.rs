@@ -609,7 +609,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
         window_id: winit::window::WindowId,
         event: winit::event::WindowEvent,
     ) {
-        let mut needs_recovery = false;
+        let mut recovery_error = None;
         if let Some(app) = &mut self.windows.get_mut(&window_id) {
             #[cfg(feature = "accessibility")]
             app.accessibility_adapter.process_event(&app.window, &event);
@@ -784,7 +784,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                             tracing::warn!(
                                 "Graphics driver lost ({error:?}), rebuilding on the same window"
                             );
-                            needs_recovery = true;
+                            recovery_error = Some(error);
                         }
 
                         self.plugins.send(
@@ -870,7 +870,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                         tracing::warn!(
                             "Graphics driver lost while resizing ({error:?}), rebuilding on the same window"
                         );
-                        needs_recovery = true;
+                        recovery_error = Some(error);
                     }
 
                     app.window.request_redraw();
@@ -1059,7 +1059,9 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
         }
 
         // Rebuild on the same window.
-        if needs_recovery && let Some(mut app) = self.windows.remove(&window_id) {
+        if let Some(error) = recovery_error
+            && let Some(mut app) = self.windows.remove(&window_id)
+        {
             // Drop the lost driver first to release its GPU surface.
             drop(app.driver);
             app.driver = GraphicsDriver::recover_reusing_window(
@@ -1067,6 +1069,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                 &app.window,
                 self.gpu_resource_cache_limit,
                 app.window_attributes.transparent,
+                error,
             );
             tracing::info!("Recovered onto the {} driver", app.driver.name());
             self.plugins.send(

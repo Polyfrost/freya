@@ -8,6 +8,12 @@ use std::{
     num::NonZeroU32,
 };
 
+#[cfg(target_os = "windows")]
+use freya_engine::prelude::{
+    AlphaType,
+    Color,
+    ImageInfo,
+};
 use freya_engine::prelude::{
     ColorType,
     DirectContext,
@@ -23,6 +29,8 @@ use gl::{
     types::*,
     *,
 };
+#[cfg(target_os = "windows")]
+use glutin::display::Display;
 use glutin::{
     config::{
         Config,
@@ -65,7 +73,13 @@ use winit::{
     },
 };
 
-use crate::drivers::surface::wrap_render_target;
+use crate::drivers::{
+    DriverError,
+    surface::wrap_render_target,
+};
+
+#[cfg(target_os = "windows")]
+const FRAMEBUFFER_CHECKS: u8 = 3;
 
 /// Graphics driver using OpenGL.
 pub struct OpenGLDriver {
@@ -79,6 +93,8 @@ pub struct OpenGLDriver {
     pub(crate) gpu_name: Option<String>,
     #[cfg(target_os = "windows")]
     last_present: Option<Instant>,
+    #[cfg(target_os = "windows")]
+    framebuffer_checks: u8,
 }
 
 impl Drop for OpenGLDriver {
@@ -245,6 +261,19 @@ impl OpenGLDriver {
                 .into_owned()
         });
 
+        #[cfg(target_os = "windows")]
+        let framebuffer_checks = {
+            let vendor = unsafe { GetString(VENDOR) };
+            let is_amd = !vendor.is_null()
+                && is_amd_vendor(&unsafe { CStr::from_ptr(vendor.cast()) }.to_string_lossy());
+            let is_readable = gl_config.num_samples() <= 1;
+            if is_amd && is_readable && matches!(gl_config.display(), Display::Wgl(_)) {
+                FRAMEBUFFER_CHECKS
+            } else {
+                0
+            }
+        };
+
         let num_samples = gl_config.num_samples() as usize;
         let stencil_size = gl_config.stencil_size() as usize;
 
@@ -278,14 +307,27 @@ impl OpenGLDriver {
             gpu_name,
             #[cfg(target_os = "windows")]
             last_present: None,
+            #[cfg(target_os = "windows")]
+            framebuffer_checks,
         };
 
         Ok(driver)
     }
 
-    pub fn present(&mut self, window: &Window, render: impl FnOnce(&mut SkiaSurface)) {
+    pub fn present(
+        &mut self,
+        window: &Window,
+        render: impl FnOnce(&mut SkiaSurface),
+    ) -> Result<(), DriverError> {
         if !self.gl_context.is_current() {
             self.gl_context.make_current(&self.gl_surface).unwrap();
+        }
+
+        #[cfg(target_os = "windows")]
+        if !self.check_framebuffer(window)? {
+            crate::drivers::wait_for_display(window, &mut self.last_present);
+            window.request_redraw();
+            return Ok(());
         }
 
         render(&mut self.surface);
@@ -298,6 +340,49 @@ impl OpenGLDriver {
 
         #[cfg(target_os = "windows")]
         crate::drivers::wait_for_display(window, &mut self.last_present);
+
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    fn check_framebuffer(&mut self, window: &Window) -> Result<bool, DriverError> {
+        if self.framebuffer_checks == 0
+            || window.is_visible() == Some(false)
+            || window.is_minimized() == Some(true)
+        {
+            return Ok(true);
+        }
+
+        if self.framebuffer_takes_draws() {
+            self.framebuffer_checks = 0;
+            return Ok(true);
+        }
+
+        self.framebuffer_checks -= 1;
+        if self.framebuffer_checks == 0 {
+            return Err(DriverError::DeadFramebuffer);
+        }
+        Ok(false)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn framebuffer_takes_draws(&mut self) -> bool {
+        const EXPECTED: [u8; 4] = [64, 128, 191, 255];
+
+        let [r, g, b, _] = EXPECTED;
+        self.surface.canvas().clear(Color::from_rgb(r, g, b));
+
+        let info = ImageInfo::new((1, 1), ColorType::RGBA8888, AlphaType::Premul, None);
+        let center = (self.surface.width() / 2, self.surface.height() / 2);
+        let mut pixel = [0u8; 4];
+        if !self.surface.read_pixels(&info, &mut pixel, 4, center) {
+            tracing::warn!("Could not read the OpenGL window framebuffer back");
+            return true;
+        }
+        pixel
+            .iter()
+            .zip(EXPECTED)
+            .all(|(channel, expected)| channel.abs_diff(expected) <= 4)
     }
 
     pub fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -350,5 +435,24 @@ impl OpenGLDriver {
                 )
             })
             .expect("at least one OpenGL config")
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn is_amd_vendor(vendor: &str) -> bool {
+    vendor.starts_with("ATI") || vendor.contains("AMD") || vendor.contains("Advanced Micro Devices")
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use crate::drivers::gl::is_amd_vendor;
+
+    #[test]
+    fn only_amd_vendors_get_the_framebuffer_check() {
+        assert!(is_amd_vendor("ATI Technologies Inc."));
+        assert!(is_amd_vendor("Advanced Micro Devices, Inc."));
+        assert!(!is_amd_vendor("NVIDIA Corporation"));
+        assert!(!is_amd_vendor("Intel"));
+        assert!(!is_amd_vendor("Microsoft Corporation"));
     }
 }
