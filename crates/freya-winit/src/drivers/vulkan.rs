@@ -314,6 +314,7 @@ pub struct VulkanDriver {
     render_finished_semaphores: Vec<Semaphore>,
     in_flight_fence: Fence,
     gpu_cache_purged: bool,
+    swapchain_needs_rebuild: bool,
 }
 
 impl Drop for VulkanDriver {
@@ -373,19 +374,24 @@ impl VulkanDriver {
             render_finished_semaphores: Vec::new(),
             in_flight_fence: Fence::null(),
             gpu_cache_purged: false,
+            swapchain_needs_rebuild: false,
         };
 
-        let (swapchain, swapchain_images, swapchain_extent) = create_swapchain(
+        match create_swapchain(
             &driver.shared,
             surface,
             window.inner_size(),
             None,
             transparent,
             wayland,
-        )?;
-        driver.swapchain = swapchain;
-        driver.swapchain_images = swapchain_images;
-        driver.swapchain_extent = swapchain_extent;
+        )? {
+            Some((swapchain, swapchain_images, swapchain_extent)) => {
+                driver.swapchain = swapchain;
+                driver.swapchain_images = swapchain_images;
+                driver.swapchain_extent = swapchain_extent;
+            }
+            None => driver.swapchain_needs_rebuild = true,
+        }
 
         let (acquire_fence, in_flight_fence) = create_sync_objects(&driver.shared.device)?;
         driver.acquire_fence = acquire_fence;
@@ -420,7 +426,7 @@ impl VulkanDriver {
                 .map_err(Self::vulkan_to_driver_error)?;
         }
         let old_swapchain = self.swapchain;
-        let (swapchain, swapchain_images, swapchain_extent) = create_swapchain(
+        let Some((swapchain, swapchain_images, swapchain_extent)) = create_swapchain(
             &self.shared,
             self.surface,
             size,
@@ -431,14 +437,22 @@ impl VulkanDriver {
         .map_err(|error| {
             tracing::error!("Failed to recreate Vulkan swapchain: {error}");
             DriverError::DeviceLost
-        })?;
+        })?
+        else {
+            self.swapchain_needs_rebuild = true;
+            return Ok(());
+        };
         self.swapchain = swapchain;
         self.swapchain_images = swapchain_images;
         self.swapchain_extent = swapchain_extent;
+        self.swapchain_needs_rebuild = false;
         unsafe {
             self.shared
                 .swapchain_fns
                 .destroy_swapchain(old_swapchain, None);
+            for semaphore in self.render_finished_semaphores.drain(..) {
+                self.shared.device.destroy_semaphore(semaphore, None);
+            }
         }
         self.ensure_render_finished_semaphores()
             .map_err(Self::vulkan_to_driver_error)
@@ -450,8 +464,20 @@ impl VulkanDriver {
         window: &Window,
         render: impl FnOnce(&mut SkiaSurface),
     ) -> Result<(), DriverError> {
+        #[cfg(target_os = "windows")]
+        if window.is_minimized() == Some(true) {
+            self.swapchain_needs_rebuild = true;
+            return Ok(());
+        }
         if size.width == 0 || size.height == 0 {
             return Ok(());
+        }
+
+        if self.swapchain_needs_rebuild {
+            self.recreate_swapchain(size)?;
+            if self.swapchain_needs_rebuild {
+                return Ok(());
+            }
         }
 
         unsafe {
@@ -622,10 +648,7 @@ impl VulkanDriver {
             Err(error) => return Err(Self::vulkan_to_driver_error(error)),
         };
 
-        if acquire_suboptimal || present_suboptimal {
-            tracing::debug!(?size, "Vulkan swapchain suboptimal");
-            self.recreate_swapchain(size)?;
-        }
+        self.swapchain_needs_rebuild = acquire_suboptimal || present_suboptimal;
 
         Ok(())
     }
@@ -851,7 +874,7 @@ fn create_swapchain(
     old_swapchain: Option<SwapchainKHR>,
     transparent: bool,
     wayland: bool,
-) -> Result<(SwapchainKHR, Vec<Image>, Extent2D), Box<dyn std::error::Error>> {
+) -> Result<Option<(SwapchainKHR, Vec<Image>, Extent2D)>, Box<dyn std::error::Error>> {
     let surface_caps = unsafe {
         shared
             .surface_fns
@@ -897,6 +920,9 @@ fn create_swapchain(
     } else {
         surface_caps.current_extent
     };
+    if extent.width == 0 || extent.height == 0 {
+        return Ok(None);
+    }
     // Use three images for MAILBOX.
     let wanted_image_count = if present_mode == PresentModeKHR::MAILBOX {
         3
@@ -962,7 +988,7 @@ fn create_swapchain(
     let swapchain = unsafe { shared.swapchain_fns.create_swapchain(&create_info, None)? };
     let images = unsafe { shared.swapchain_fns.get_swapchain_images(swapchain)? };
 
-    Ok((swapchain, images, extent))
+    Ok(Some((swapchain, images, extent)))
 }
 
 #[allow(clippy::too_many_arguments)]

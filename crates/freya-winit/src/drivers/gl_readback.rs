@@ -174,12 +174,12 @@ impl ReadbackPresenter {
                 (buffer.len() * 4) as GLsizeiptr,
                 MAP_READ_BIT,
             );
-            if !mapped.is_null() {
+            let copied = !mapped.is_null() && {
                 ptr::copy_nonoverlapping(mapped.cast::<u32>(), buffer.as_mut_ptr(), buffer.len());
-                UnmapBuffer(PIXEL_PACK_BUFFER);
-            }
+                UnmapBuffer(PIXEL_PACK_BUFFER) == TRUE
+            };
             BindBuffer(PIXEL_PACK_BUFFER, 0);
-            if mapped.is_null() {
+            if !copied {
                 ReadPixels(
                     0,
                     0,

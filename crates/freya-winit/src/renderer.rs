@@ -590,16 +590,18 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.process_pending_events();
+        let deadline = self
+            .windows
+            .values()
+            .filter_map(|app| app.event_buffer.deadline())
+            .min();
         let mut warming_up = false;
-        for app in self.windows.values_mut() {
-            warming_up |= app.driver.warm_up_program();
+        if deadline.is_none() {
+            for app in self.windows.values_mut() {
+                warming_up |= app.driver.warm_up_program();
+            }
         }
         if !matches!(event_loop.control_flow(), ControlFlow::Poll) {
-            let deadline = self
-                .windows
-                .values()
-                .filter_map(|app| app.event_buffer.deadline())
-                .min();
             event_loop.set_control_flow(match deadline {
                 _ if warming_up => ControlFlow::WaitUntil(Instant::now()),
                 Some(deadline) => ControlFlow::WaitUntil(deadline),
@@ -722,6 +724,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                         );
 
                         let resource_cache = app.driver.resource_cache_usage();
+                        let mut presentation_started = false;
                         let present_result = app.driver.present(
                             app.window.inner_size().cast(),
                             &app.window,
@@ -783,6 +786,7 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                                     },
                                     PluginHandle::new(&self.proxy),
                                 );
+                                presentation_started = true;
                             },
                         );
                         if let Err(error) = present_result {
@@ -792,14 +796,16 @@ impl ApplicationHandler<NativeEvent> for WinitRenderer {
                             needs_recovery = true;
                         }
 
-                        self.plugins.send(
-                            PluginEvent::AfterPresenting {
-                                window: &app.window,
-                                font_collection: &self.font_collection,
-                                tree: &app.tree,
-                            },
-                            PluginHandle::new(&self.proxy),
-                        );
+                        if presentation_started {
+                            self.plugins.send(
+                                PluginEvent::AfterPresenting {
+                                    window: &app.window,
+                                    font_collection: &self.font_collection,
+                                    tree: &app.tree,
+                                },
+                                PluginHandle::new(&self.proxy),
+                            );
+                        }
 
                         self.plugins.send(
                             PluginEvent::BeforeAccessibility {
