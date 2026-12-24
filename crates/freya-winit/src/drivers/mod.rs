@@ -287,7 +287,10 @@ fn wait_for_display(window: &dyn Window, last_present: &mut Option<std::time::In
 
 /// Windows hands out its own software rasterizers when no GPU driver provides
 /// OpenGL: "GDI Generic" (OpenGL 1.1) and "Microsoft Basic Render Driver".
-#[cfg(all(any(target_os = "linux", target_os = "windows"), feature = "gpu"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "windows", target_os = "android"),
+    feature = "gpu"
+))]
 fn is_software_gl(gpu_name: &str) -> bool {
     gpu_name.contains("Microsoft Basic Render Driver") || gpu_name.contains("GDI Generic")
 }
@@ -483,7 +486,15 @@ impl GraphicsDriver {
             gpu_resource_cache_limit,
             transparent,
         ) {
-            Ok(driver) => return Self::OpenGl(driver),
+            Ok(driver) => {
+                let gpu_name = driver.gpu_name.as_deref().unwrap_or_default();
+                if !is_software_gl(gpu_name) {
+                    return Self::OpenGl(driver);
+                }
+                tracing::warn!(
+                    "OpenGL recovery selected Microsoft's software renderer ({gpu_name}), falling back to software"
+                );
+            }
             Err(error) => {
                 tracing::warn!("OpenGL recovery failed, falling back to software: {error}");
             }

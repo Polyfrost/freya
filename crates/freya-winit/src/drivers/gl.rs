@@ -177,7 +177,7 @@ impl OpenGLDriver {
             template = template.compatible_with_native_window(window_handle);
         }
         let configs = unsafe { display.find_configs(template.build())? };
-        Ok(Self::pick_config(configs, transparent))
+        Ok(Self::pick_config(configs, transparent).ok_or("no matching OpenGL config")?)
     }
 
     fn build(
@@ -360,24 +360,25 @@ impl OpenGLDriver {
     }
 
     /// Pick the OpenGL config.
-    fn pick_config(configs: Box<dyn Iterator<Item = Config> + '_>, transparent: bool) -> Config {
-        configs
-            .min_by_key(|config| {
-                let supports_transparency =
-                    transparent && config.supports_transparency().unwrap_or(false);
+    fn pick_config(
+        configs: Box<dyn Iterator<Item = Config> + '_>,
+        transparent: bool,
+    ) -> Option<Config> {
+        configs.min_by_key(|config| {
+            let supports_transparency =
+                transparent && config.supports_transparency().unwrap_or(false);
 
-                (
-                    !config.hardware_accelerated(),
-                    !supports_transparency,
-                    config.num_samples(),
-                    config.color_buffer_type()
-                        != Some(ColorBufferType::Rgb {
-                            r_size: 8,
-                            g_size: 8,
-                            b_size: 8,
-                        }),
-                )
-            })
-            .expect("at least one OpenGL config")
+            (
+                !config.hardware_accelerated(),
+                !supports_transparency,
+                config.num_samples(),
+                config.color_buffer_type()
+                    != Some(ColorBufferType::Rgb {
+                        r_size: 8,
+                        g_size: 8,
+                        b_size: 8,
+                    }),
+            )
+        })
     }
 }
