@@ -200,7 +200,9 @@ impl FreyaPlugin for MetricsPlugin {
             }
             PluginEvent::AfterPresenting { window, .. } => {
                 let metrics = self.get_metrics(window.id());
-                metrics.finished_presenting = Some(metrics.started_presenting.unwrap().elapsed())
+                if let Some(started) = metrics.started_presenting.take() {
+                    metrics.finished_presenting = Some(started.elapsed());
+                }
             }
             PluginEvent::StartedMeasuringLayout { window, .. } => {
                 let metrics = self.get_metrics(window.id());
