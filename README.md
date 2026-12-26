@@ -109,7 +109,7 @@ fn app() -> impl IntoElement {
 
 ### Out of the box components
 
-Freya comes with a set of components out of the box, from simple like `Button`, `Switch`, `Slider` to more complex like `VirtualScrollView`, `Calendar`, `ColorPicker`, etc.
+Freya comes with a set of components out of the box, from simple like `Button`, `Switch`, `Slider` to more complex like `VirtualScrollView`, `Calendar`, `SaturationValuePicker`, etc.
 
 You can browse every example in the [examples folder](./examples/README.md); the ones starting with `component_` cover the built-in components.
 

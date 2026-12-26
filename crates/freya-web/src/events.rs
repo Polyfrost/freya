@@ -33,6 +33,7 @@ pub struct BrowserState {
     pub events: Vec<PlatformEvent>,
     pub resized: Option<(Size2D, f64)>,
     pub focused: Option<bool>,
+    pub modifiers: Option<Modifiers>,
 }
 
 thread_local! {
@@ -64,6 +65,16 @@ impl BrowserState {
 
     fn push(event: PlatformEvent) {
         BROWSER.with_borrow_mut(|browser| browser.events.push(event));
+    }
+
+    fn update_modifiers(control: bool, shift: bool, alt: bool, meta: bool) -> Modifiers {
+        let mut modifiers = Modifiers::empty();
+        modifiers.set(Modifiers::CONTROL, control);
+        modifiers.set(Modifiers::SHIFT, shift);
+        modifiers.set(Modifiers::ALT, alt);
+        modifiers.set(Modifiers::META, meta);
+        BROWSER.with_borrow_mut(|browser| browser.modifiers = Some(modifiers));
+        modifiers
     }
 
     /// Resizes the drawing buffer to physical pixels, returning the new size and pixel ratio.
@@ -119,6 +130,13 @@ impl BrowserState {
     ) -> bool {
         let event = unsafe { &*event };
 
+        Self::update_modifiers(
+            event.ctrl_key,
+            event.shift_key,
+            event.alt_key,
+            event.meta_key,
+        );
+
         let name = match event_type {
             EMSCRIPTEN_EVENT_MOUSEDOWN => MouseEventName::MouseDown,
             EMSCRIPTEN_EVENT_MOUSEUP => MouseEventName::MouseUp,
@@ -157,6 +175,13 @@ impl BrowserState {
         _user_data: *mut c_void,
     ) -> bool {
         let event = unsafe { &*event };
+
+        Self::update_modifiers(
+            event.mouse.ctrl_key,
+            event.mouse.shift_key,
+            event.mouse.alt_key,
+            event.mouse.meta_key,
+        );
 
         let (scale, delta) = match event.delta_mode {
             DOM_DELTA_LINE => (20., WheelDelta::Line),
@@ -202,11 +227,12 @@ impl BrowserState {
         let code = unsafe { CStr::from_ptr(event.code.as_ptr()) }.to_string_lossy();
         let code = Code::from_str(&code).unwrap_or(Code::Unidentified);
 
-        let mut modifiers = Modifiers::empty();
-        modifiers.set(Modifiers::CONTROL, event.ctrl_key);
-        modifiers.set(Modifiers::SHIFT, event.shift_key);
-        modifiers.set(Modifiers::ALT, event.alt_key);
-        modifiers.set(Modifiers::META, event.meta_key);
+        let modifiers = Self::update_modifiers(
+            event.ctrl_key,
+            event.shift_key,
+            event.alt_key,
+            event.meta_key,
+        );
 
         let alt_graph = modifiers.contains(Modifiers::CONTROL | Modifiers::ALT);
         let is_shortcut = modifiers.intersects(Modifiers::CONTROL | Modifiers::META) && !alt_graph;
@@ -235,6 +261,13 @@ impl BrowserState {
         _user_data: *mut c_void,
     ) -> bool {
         let event = unsafe { &*event };
+
+        Self::update_modifiers(
+            event.ctrl_key,
+            event.shift_key,
+            event.alt_key,
+            event.meta_key,
+        );
 
         let (name, phase) = match event_type {
             EMSCRIPTEN_EVENT_TOUCHSTART => (TouchEventName::TouchStart, TouchPhase::Started),
@@ -272,7 +305,11 @@ impl BrowserState {
         _user_data: *mut c_void,
     ) -> bool {
         BROWSER.with_borrow_mut(|browser| {
-            browser.focused = Some(event_type == EMSCRIPTEN_EVENT_FOCUS);
+            let focused = event_type == EMSCRIPTEN_EVENT_FOCUS;
+            browser.focused = Some(focused);
+            if !focused {
+                browser.modifiers = Some(Modifiers::empty());
+            }
         });
         false
     }

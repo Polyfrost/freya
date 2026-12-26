@@ -86,7 +86,7 @@ impl Component for WidgetsDemo {
         let mut text_size = use_state(|| TextSize::Medium);
 
         let mut selected_tags = use_state(HashSet::<Tag>::new);
-        let mut color = use_state(|| Color::from_hsv(0.0, 1.0, 1.0));
+        let color = use_state(|| Hsva::from(Color::RED));
 
         ScrollView::new()
             .width(Size::fill())
@@ -237,8 +237,10 @@ impl Component for WidgetsDemo {
                     .child(
                         rect()
                             .spacing(8.)
+                            .width(Size::px(220.))
                             .child("Color Picker")
-                            .child(ColorPicker::new(move |c| color.set(c)).value(color())),
+                            .child(SaturationValuePicker::new(color))
+                            .child(HueSlider::new(color)),
                     )
                     .child(
                         rect()

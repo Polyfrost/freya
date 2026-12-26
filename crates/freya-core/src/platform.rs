@@ -5,6 +5,7 @@ use std::{
 };
 
 use bytes::Bytes;
+use keyboard_types::Modifiers;
 pub use mundy::{
     AccentColor,
     Srgba,
@@ -255,6 +256,8 @@ pub struct PlatformWindow {
     pub preferred_theme: State<PreferredTheme>,
     /// Whether this window has operating-system focus.
     pub is_app_focused: State<bool>,
+    /// The latest keyboard modifiers reported for this window.
+    pub modifiers: State<Modifiers>,
     /// The operating system's accent color, when available.
     pub accent_color: State<AccentColor>,
     /// Dispatches [`WindowCommand`]s to this window's renderer.

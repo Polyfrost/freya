@@ -24,14 +24,15 @@ use freya_engine::prelude::{
     register_font_typeface,
 };
 use futures_channel::oneshot;
+use keyboard_types::Modifiers;
 use rustc_hash::FxHashMap;
 use torin::prelude::CursorPoint;
 #[cfg(feature = "tray")]
 use tray_icon::TrayIcon;
 #[cfg(feature = "accessibility")]
 use winit::dpi::{
-    LogicalPosition,
-    LogicalSize,
+    PhysicalPosition,
+    PhysicalSize,
 };
 use winit::{
     application::ApplicationHandler,
@@ -1039,14 +1040,16 @@ impl WinitRenderer {
                     }
                 }
                 WindowEvent::ModifiersChanged(modifiers) => {
-                    app.modifiers_state = modifiers.state();
+                    app.platform
+                        .modifiers
+                        .set_if_modified(winit_mappings::map_winit_modifiers(modifiers.state()));
                 }
                 WindowEvent::Focused(is_focused) => {
                     app.platform.is_app_focused.set_if_modified(is_focused);
 
                     // Window switches (e.g. Alt+Tab) swallow key releases, so release held keys on focus loss.
                     if !is_focused && !app.pressed_keys.is_empty() {
-                        let modifiers = winit_mappings::map_winit_modifiers(app.modifiers_state);
+                        let modifiers = *app.platform.modifiers.peek();
                         let platform_events: Vec<_> = app
                             .pressed_keys
                             .drain(..)
@@ -1058,6 +1061,9 @@ impl WinitRenderer {
                             })
                             .collect();
                         app.queue_platform_events(platform_events);
+                    }
+                    if !is_focused {
+                        app.platform.modifiers.set_if_modified(Modifiers::empty());
                     }
                 }
                 WindowEvent::RedrawRequested => {
@@ -1199,8 +1205,8 @@ impl WinitRenderer {
                                 crate::integration::update_ime(
                                     app.window.as_ref(),
                                     ime_allowed,
-                                    LogicalPosition::new(area.min_x(), area.min_y()),
-                                    LogicalSize::new(area.width(), area.height()),
+                                    PhysicalPosition::new(area.min_x(), area.min_y()),
+                                    PhysicalSize::new(area.width(), area.height()),
                                 );
 
                                 #[cfg(feature = "accessibility")]
@@ -1320,7 +1326,7 @@ impl WinitRenderer {
                     };
                     let key = winit_mappings::map_winit_key(&event);
                     let code = event.physical_key.into();
-                    let modifiers = winit_mappings::map_winit_modifiers(app.modifiers_state);
+                    let modifiers = *app.platform.modifiers.peek();
 
                     app.pressed_keys
                         .retain(|(_, pressed_code)| *pressed_code != code);
@@ -1441,6 +1447,7 @@ impl WinitRenderer {
                 }
 
                 WindowEvent::Ime(Ime::Commit(text)) => {
+                    let modifiers = *app.platform.modifiers.peek();
                     app.queue_platform_events(vec![
                         PlatformEvent::ImePreedit {
                             name: ImeEventName::Preedit,
@@ -1451,7 +1458,7 @@ impl WinitRenderer {
                             name: KeyboardEventName::KeyDown,
                             key: keyboard_types::Key::Character(text),
                             code: keyboard_types::Code::Unidentified,
-                            modifiers: winit_mappings::map_winit_modifiers(app.modifiers_state),
+                            modifiers,
                         },
                     ]);
                 }

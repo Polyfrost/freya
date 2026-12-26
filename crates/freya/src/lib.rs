@@ -336,9 +336,7 @@ pub mod i18n {
     pub use freya_i18n::prelude::*;
 }
 
-/// Reexport `freya-engine` when the `engine` feature is enabled.
-#[cfg_attr(feature = "docs", doc(cfg(feature = "engine")))]
-#[cfg(feature = "engine")]
+/// Reexport `freya-engine` and the Skia types used by Freya.
 pub mod engine {
     pub use freya_engine::*;
 }

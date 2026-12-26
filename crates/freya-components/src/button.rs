@@ -114,7 +114,7 @@ pub struct Button {
     style_variant: ButtonStyleVariant,
     layout_variant: ButtonLayoutVariant,
     enabled: bool,
-    focusable: bool,
+    focusable: Focusable,
     cursor_icon: Option<CursorIcon>,
 }
 
@@ -148,7 +148,7 @@ impl Button {
             on_pointer_down: None,
             elements: Vec::default(),
             enabled: true,
-            focusable: true,
+            focusable: Focusable::Enabled,
             cursor_icon: None,
             key: DiffKey::None,
         }
@@ -167,7 +167,8 @@ impl Button {
         self
     }
 
-    pub fn focusable(mut self, focusable: impl Into<bool>) -> Self {
+    /// Set whether the element can receive keyboard focus. See [`Focusable`].
+    pub fn a11y_focusable(mut self, focusable: impl Into<Focusable>) -> Self {
         self.focusable = focusable.into();
         self
     }
@@ -324,7 +325,11 @@ impl ComponentContent for Button {
             .overflow(Overflow::Clip)
             .a11y_id(a11y_id)
             .a11y_enabled(self.enabled)
-            .a11y_focusable(self.enabled && self.focusable)
+            .a11y_focusable(if self.enabled {
+                self.focusable.clone()
+            } else {
+                Focusable::Disabled
+            })
             .a11y_role(AccessibilityRole::Button)
             .background(background.mul_if(!self.enabled, 0.9))
             .border(border)

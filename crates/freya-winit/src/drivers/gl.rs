@@ -311,7 +311,7 @@ impl OpenGLDriver {
         render(&mut self.surface);
 
         window.pre_present_notify();
-        if let Err(error) = self.gr_context.flush_submit_and_sync_cpu() {
+        if let Err(error) = self.gr_context.flush_and_submit() {
             tracing::error!(?error, "Failed to submit OpenGL rendering commands");
             return;
         }

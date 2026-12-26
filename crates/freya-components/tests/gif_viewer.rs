@@ -104,3 +104,33 @@ fn gif_viewer_preserves_aspect_ratio_unless_stretching_is_requested() {
     assert_eq!(pixels.get_color((40, 60)), SkColor::WHITE);
     assert_eq!(pixels.get_color((120, 60)), SkColor::RED);
 }
+
+#[test]
+fn gif_viewer_plays_zero_delay_frames() {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut bytes, 1, 1, &[255, 0, 0, 0, 0, 255]).unwrap();
+        for color_index in [0, 1] {
+            encoder
+                .write_frame(&gif::Frame {
+                    delay: 0,
+                    ..gif::Frame::from_indexed_pixels(1, 1, vec![color_index], None)
+                })
+                .unwrap();
+        }
+    }
+    let source = GifSource::from(("zero-delay-gif", bytes::Bytes::from(bytes)));
+    let mut test = launch_test(move || GifViewer::new(source.clone()));
+
+    let image = find::element_type::<ImageElement>();
+    test.wait_until(Duration::from_secs(6), |test| {
+        test.query(&image).find().is_some()
+    });
+    let first_frame = test.query(&image).get().downcast::<ImageElement>().unwrap();
+    test.wait_until(Duration::from_secs(6), |test| {
+        test.query(&image)
+            .get()
+            .downcast::<ImageElement>()
+            .is_some_and(|frame| frame.image_handle != first_frame.image_handle)
+    });
+}

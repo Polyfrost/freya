@@ -2,6 +2,8 @@ use freya_core::prelude::*;
 use torin::prelude::{
     Area,
     Position,
+    Size2D,
+    Vector2D,
 };
 
 /// Position where the attached element will be placed relative to the inner element.
@@ -17,9 +19,6 @@ pub enum AttachedPosition {
 }
 
 /// A container that attaches elements to the top, bottom, left, or right of an inner element.
-///
-/// Uses absolute positioning and measures the attached element's size
-/// to offset it correctly relative to the inner content.
 ///
 /// # Example
 ///
@@ -99,45 +98,73 @@ impl Attached {
 
 impl Component for Attached {
     fn render(&self) -> impl IntoElement {
-        let mut inner_area: State<Option<Area>> = use_state(|| None);
-        let mut attached_area: State<Option<Area>> = use_state(|| None);
+        let mut inner_area = use_state(|| None::<Area>);
+        let mut attached_size = use_state(|| None::<Size2D>);
 
-        let inner = *inner_area.read();
-        let attached = *attached_area.read();
-
-        let is_measured = inner.is_some() && attached.is_some();
-
-        let inner_width = inner.map(|a| a.width()).unwrap_or_default();
-        let inner_height = inner.map(|a| a.height()).unwrap_or_default();
-        let attached_width = attached.map(|a| a.width()).unwrap_or_default();
-        let attached_height = attached.map(|a| a.height()).unwrap_or_default();
-
-        let position = match self.position {
-            AttachedPosition::Top => Position::new_absolute()
-                .top(-attached_height)
-                .left((inner_width - attached_width) / 2.),
-            AttachedPosition::Bottom => Position::new_absolute()
-                .top(inner_height)
-                .left((inner_width - attached_width) / 2.),
-            AttachedPosition::BottomLeft => Position::new_absolute().top(inner_height).left(0.),
-            AttachedPosition::BottomRight => Position::new_absolute()
-                .top(inner_height)
-                .left(inner_width - attached_width),
-            AttachedPosition::Left => Position::new_absolute()
-                .top((inner_height - attached_height) / 2.)
-                .left(-attached_width),
-            AttachedPosition::Right => Position::new_absolute()
-                .top((inner_height - attached_height) / 2.)
-                .left(inner_width),
+        let on_inner_sized = move |event: Event<SizedEventData>| {
+            inner_area.set_if_modified(Some(event.area));
+        };
+        let on_attached_sized = move |event: Event<SizedEventData>| {
+            attached_size.set_if_modified(Some(event.area.size));
         };
 
+        let inner = inner_area();
+        let attached = attached_size();
+        let is_measured = inner.is_some() && attached.is_some();
+        let inner_size = inner.unwrap_or_default().size;
+        let size = attached.unwrap_or_default();
+        let center = (inner_size - size).to_vector() / 2.;
+
+        let mut offset = match self.position {
+            AttachedPosition::Top => Vector2D::new(center.x, -size.height),
+            AttachedPosition::Bottom => Vector2D::new(center.x, inner_size.height),
+            AttachedPosition::BottomLeft => Vector2D::new(0., inner_size.height),
+            AttachedPosition::BottomRight => {
+                Vector2D::new(inner_size.width - size.width, inner_size.height)
+            }
+            AttachedPosition::Left => Vector2D::new(-size.width, center.y),
+            AttachedPosition::Right => Vector2D::new(inner_size.width, center.y),
+        };
+
+        if let (Some(inner), Some(size)) = (inner, attached) {
+            let window = *Platform::get().current_window().root_size.read();
+            let room_left = inner.min_x();
+            let room_right = window.width - inner.max_x();
+            let room_above = inner.min_y();
+            let room_below = window.height - inner.max_y();
+
+            match self.position {
+                AttachedPosition::Top if room_above < size.height && room_below >= size.height => {
+                    offset.y = inner_size.height;
+                }
+                AttachedPosition::Bottom
+                | AttachedPosition::BottomLeft
+                | AttachedPosition::BottomRight
+                    if room_below < size.height && room_above >= size.height =>
+                {
+                    offset.y = -size.height;
+                }
+                AttachedPosition::Left if room_left < size.width && room_right >= size.width => {
+                    offset.x = inner_size.width;
+                }
+                AttachedPosition::Right if room_right < size.width && room_left >= size.width => {
+                    offset.x = -size.width;
+                }
+                _ => {}
+            }
+
+            let origin = inner.origin + offset;
+            offset.x = origin.x.clamp(0., (window.width - size.width).max(0.)) - inner.min_x();
+            offset.y = origin.y.clamp(0., (window.height - size.height).max(0.)) - inner.min_y();
+        }
+
         rect()
-            .on_sized(move |e: Event<SizedEventData>| inner_area.set(Some(e.area)))
+            .on_sized(on_inner_sized)
             .child(self.inner.clone())
             .maybe_child((!self.children.is_empty()).then(|| {
                 rect()
-                    .on_sized(move |e: Event<SizedEventData>| attached_area.set(Some(e.area)))
-                    .position(position)
+                    .on_sized(on_attached_sized)
+                    .position(Position::new_absolute().left(offset.x).top(offset.y))
                     .layer(Layer::Overlay)
                     .opacity(if is_measured { 1. } else { 0. })
                     .children(self.children.clone())

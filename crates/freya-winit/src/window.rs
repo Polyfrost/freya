@@ -37,6 +37,7 @@ use futures_util::{
 use keyboard_types::{
     Code,
     Key,
+    Modifiers,
 };
 use ragnarok::{
     EventBuffer,
@@ -54,12 +55,12 @@ use torin::prelude::{
 use winit::platform::android::ActiveEventLoopExtAndroid;
 use winit::{
     dpi::{
-        LogicalPosition,
         LogicalSize,
+        PhysicalPosition,
+        PhysicalSize,
     },
     event::ElementState,
     event_loop::ActiveEventLoop,
-    keyboard::ModifiersState,
     window::{
         Theme,
         Window,
@@ -109,7 +110,6 @@ pub struct AppWindow {
     pub(crate) position: CursorPoint,
     pub(crate) cursor_in_window: bool,
     pub(crate) mouse_state: ElementState,
-    pub(crate) modifiers_state: ModifiersState,
     pub(crate) cursor_icon: CursorIcon,
     pub(crate) cursor_visible: bool,
     pub(crate) pressed_keys: Vec<(Key, Code)>,
@@ -267,8 +267,8 @@ impl AppWindow {
         crate::integration::update_ime(
             self.window.as_ref(),
             ime_allowed,
-            LogicalPosition::new(area.min_x(), area.min_y()),
-            LogicalSize::new(area.width(), area.height()),
+            PhysicalPosition::new(area.min_x(), area.min_y()),
+            PhysicalSize::new(area.width(), area.height()),
         );
     }
 
@@ -415,6 +415,7 @@ impl AppWindow {
                 navigation_mode: State::create(NavigationMode::NotKeyboard),
                 preferred_theme: State::create(theme),
                 is_app_focused: State::create(is_app_focused),
+                modifiers: State::create(Modifiers::empty()),
                 accent_color: State::create(accent_color_preference.accent_color),
                 sender: Rc::new(move |command| {
                     let _ = event_loop_proxy.send_message(RendererMessage::Window(
@@ -522,7 +523,6 @@ impl AppWindow {
             mouse_state: ElementState::Released,
             position: CursorPoint::default(),
             cursor_in_window: false,
-            modifiers_state: ModifiersState::default(),
             cursor_icon: CursorIcon::default(),
             cursor_visible: true,
             pressed_keys: Vec::new(),

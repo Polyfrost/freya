@@ -338,11 +338,13 @@ demos! {
     }
 
     ColorPickerDemo => "ColorPicker" {
-        let mut color = use_state(|| Color::from_hsv(220., 0.8, 1.));
+        let selection = use_state(|| Hsva::from(Color::from_hsv(220., 0.8, 1.)));
 
-        ColorPicker::new(move |new_color| color.set(new_color))
-            .value(color())
+        rect()
             .width(Size::px(200.))
+            .spacing(8.)
+            .child(SaturationValuePicker::new(selection))
+            .child(HueSlider::new(selection))
     }
 
     CircularLoaderDemo => "CircularLoader" {

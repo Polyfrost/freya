@@ -19,14 +19,20 @@ use freya_engine::prelude::{
     TextBlob,
     TextStyle,
 };
-use rio_vt::selection::SelectionRange;
+use rio_vt::{
+    config::colors::AnsiColor,
+    selection::SelectionRange,
+};
 use rustc_hash::FxHasher;
 use tiny_cache::FifoCache;
 use torin::prelude::Area;
 
 use crate::{
     cell::TermCell,
-    colors::map_ansi_color,
+    colors::{
+        Palette,
+        map_ansi_color_with,
+    },
     url::link_ranges,
 };
 
@@ -53,6 +59,7 @@ pub(crate) struct Renderer<'a> {
     pub foreground: Color,
     pub background: Color,
     pub selection_color: Color,
+    pub palette: Option<Palette>,
     pub font_families: &'a [Cow<'static, str>],
     pub font_size: f32,
     pub selection: Option<SelectionRange>,
@@ -86,7 +93,10 @@ impl Renderer<'_> {
         let right = left + self.char_width.max(1.0);
         let bottom = y + self.line_height.max(1.0);
 
-        self.paint.set_color(self.foreground);
+        self.paint.set_color(
+            self.palette
+                .map_or(self.foreground, |palette| palette.cursor),
+        );
         self.canvas.draw_rect(
             SkRect::new(left, y.round(), right, bottom.round()),
             self.paint,
@@ -99,7 +109,10 @@ impl Renderer<'_> {
         let mut buf = [0u8; 4];
         let content: &str = glyph.encode_utf8(&mut buf);
 
-        self.paint.set_color(self.background);
+        self.paint.set_color(
+            self.palette
+                .map_or(self.background, |palette| palette.cursor_text),
+        );
         if let Some(blob) = TextBlob::from_pos_text_h(content, &[0.0], 0.0, self.font) {
             self.canvas
                 .draw_text_blob(&blob, (left, y + self.baseline_offset), self.paint);
@@ -162,9 +175,9 @@ impl Renderer<'_> {
                 continue;
             }
             let cell_bg = if cell.inverse {
-                map_ansi_color(cell.foreground, self.foreground, self.background)
+                self.resolve(cell.foreground)
             } else {
-                map_ansi_color(cell.background, self.foreground, self.background)
+                self.resolve(cell.background)
             };
             let end_col = if cell.wide { col + 2 } else { col + 1 };
 
@@ -294,16 +307,21 @@ impl Renderer<'_> {
         }
     }
 
-    fn cell_foreground(&self, cell: &TermCell) -> Color {
-        map_ansi_color(
-            if cell.inverse {
-                cell.background
-            } else {
-                cell.foreground
-            },
+    fn resolve(&self, color: AnsiColor) -> Color {
+        map_ansi_color_with(
+            color,
             self.foreground,
             self.background,
+            self.palette.as_ref(),
         )
+    }
+
+    fn cell_foreground(&self, cell: &TermCell) -> Color {
+        self.resolve(if cell.inverse {
+            cell.background
+        } else {
+            cell.foreground
+        })
     }
 
     /// Fast path: same-color glyphs batched into one `TextBlob`, each glyph

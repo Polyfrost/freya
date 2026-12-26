@@ -378,9 +378,13 @@ impl DecodedGifFrames {
             .context("Failed to create GIF frame")?;
 
             surface.canvas().draw_image(&image, (left, top), None);
+
+            // Match browser logic and set frame delay to 100ms for any frames that specify a delay of 10ms or less.
+            let delay = if frame.delay <= 1 { 10 } else { frame.delay };
+
             frames.push(DecodedGifFrame {
                 image: ImageHandle::new(surface.image_snapshot(), Bytes::new()),
-                delay: Duration::from_millis(u64::from(frame.delay) * 10),
+                delay: Duration::from_millis(u64::from(delay) * 10),
             });
             clear_rect = (frame.dispose == DisposalMethod::Background)
                 .then(|| Rect::from_xywh(left, top, width as f32, height as f32));

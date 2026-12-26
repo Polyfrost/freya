@@ -65,6 +65,7 @@ pub struct ScrollView {
     layout: LayoutData,
     show_scrollbar: bool,
     auto_hide_scrollbars: bool,
+    focusable: Focusable,
     scroll_with_arrows: bool,
     scroll_controller: Option<ScrollController>,
     follows_scroll_controller: bool,
@@ -100,6 +101,7 @@ impl Default for ScrollView {
             .into(),
             show_scrollbar: true,
             auto_hide_scrollbars: true,
+            focusable: Focusable::Enabled,
             scroll_with_arrows: true,
             scroll_controller: None,
             follows_scroll_controller: false,
@@ -160,6 +162,12 @@ impl ScrollView {
     /// Sets the gap between children along the scroll direction.
     pub fn spacing(mut self, spacing: f32) -> Self {
         self.layout.spacing = Length::new(spacing);
+        self
+    }
+
+    /// Set whether the element can receive keyboard focus. See [`Focusable`].
+    pub fn a11y_focusable(mut self, focusable: impl Into<Focusable>) -> Self {
+        self.focusable = focusable.into();
         self
     }
 
@@ -514,7 +522,7 @@ impl Component for ScrollView {
             .max_width(layout.maximum_width.clone())
             .max_height(layout.maximum_height.clone())
             .a11y_id(a11y_id)
-            .a11y_focusable(true)
+            .a11y_focusable(self.focusable.clone())
             .a11y_role(AccessibilityRole::ScrollView)
             .a11y_builder(move |node| {
                 node.set_scroll_x(rendered_position.x);

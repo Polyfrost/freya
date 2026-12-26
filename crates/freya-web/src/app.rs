@@ -13,6 +13,7 @@ use freya_core::{
     prelude::{
         Color,
         CursorIcon,
+        Modifiers,
     },
 };
 use ragnarok::{
@@ -106,6 +107,7 @@ impl WebApp {
                 navigation_mode: State::create(NavigationMode::NotKeyboard),
                 preferred_theme: State::create(PreferredTheme::Light),
                 is_app_focused: State::create(true),
+                modifiers: State::create(Modifiers::empty()),
                 accent_color: State::create(AccentColor::default()),
                 sender: Rc::new(move |command| window_commands.borrow_mut().push(command)),
             }
@@ -198,6 +200,10 @@ impl WebApp {
                 self.tree.layout.clear_dirty();
                 self.tree.layout.invalidate(NodeId::ROOT);
             }
+        }
+
+        if let Some(modifiers) = browser.modifiers {
+            self.platform.modifiers.set_if_modified(modifiers);
         }
 
         if let Some(focused) = browser.focused {

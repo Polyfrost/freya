@@ -189,6 +189,7 @@ pub struct VirtualScrollView<D, B> {
     layout: LayoutData,
     show_scrollbar: bool,
     auto_hide_scrollbars: bool,
+    focusable: Focusable,
     scroll_with_arrows: bool,
     scroll_controller: Option<ScrollController>,
     follows_scroll_controller: bool,
@@ -230,6 +231,7 @@ impl<D: PartialEq, B> PartialEq for VirtualScrollView<D, B> {
             && self.layout == other.layout
             && self.show_scrollbar == other.show_scrollbar
             && self.auto_hide_scrollbars == other.auto_hide_scrollbars
+            && self.focusable == other.focusable
             && self.scroll_with_arrows == other.scroll_with_arrows
             && self.scroll_controller == other.scroll_controller
             && self.follows_scroll_controller == other.follows_scroll_controller
@@ -255,6 +257,7 @@ impl<E: IntoElement, B: Fn(VirtualItem, &()) -> E> VirtualScrollView<(), B> {
             },
             show_scrollbar: true,
             auto_hide_scrollbars: true,
+            focusable: Focusable::Enabled,
             scroll_with_arrows: true,
             scroll_controller: None,
             follows_scroll_controller: false,
@@ -282,6 +285,7 @@ impl<E: IntoElement, B: Fn(VirtualItem, &()) -> E> VirtualScrollView<(), B> {
             },
             show_scrollbar: true,
             auto_hide_scrollbars: true,
+            focusable: Focusable::Enabled,
             scroll_with_arrows: true,
             scroll_controller: Some(scroll_controller),
             follows_scroll_controller: false,
@@ -332,6 +336,7 @@ impl<D, E: IntoElement, B: Fn(VirtualItem, &D) -> E> VirtualScrollView<D, B> {
             .into(),
             show_scrollbar: true,
             auto_hide_scrollbars: true,
+            focusable: Focusable::Enabled,
             scroll_with_arrows: true,
             scroll_controller: None,
             follows_scroll_controller: false,
@@ -364,6 +369,7 @@ impl<D, E: IntoElement, B: Fn(VirtualItem, &D) -> E> VirtualScrollView<D, B> {
             .into(),
             show_scrollbar: true,
             auto_hide_scrollbars: true,
+            focusable: Focusable::Enabled,
             scroll_with_arrows: true,
             scroll_controller: Some(scroll_controller),
             follows_scroll_controller: false,
@@ -386,6 +392,12 @@ impl<D, E: IntoElement, B: Fn(VirtualItem, &D) -> E> VirtualScrollView<D, B> {
     /// When disabled, scrollbars remain visible while the content overflows.
     pub fn auto_hide_scrollbars(mut self, auto_hide_scrollbars: bool) -> Self {
         self.auto_hide_scrollbars = auto_hide_scrollbars;
+        self
+    }
+
+    /// Set whether the element can receive keyboard focus. See [`Focusable`].
+    pub fn a11y_focusable(mut self, focusable: impl Into<Focusable>) -> Self {
+        self.focusable = focusable.into();
         self
     }
 
@@ -803,7 +815,7 @@ impl<D: PartialEq + 'static, E: IntoElement, B: Fn(VirtualItem, &D) -> E + 'stat
             .max_width(layout.maximum_width.clone())
             .max_height(layout.maximum_height.clone())
             .a11y_id(a11y_id)
-            .a11y_focusable(true)
+            .a11y_focusable(self.focusable.clone())
             .a11y_role(AccessibilityRole::ScrollView)
             .a11y_builder(move |node| {
                 node.set_scroll_x(rendered_position.x);

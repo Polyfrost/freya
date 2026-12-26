@@ -1,424 +1,142 @@
-use std::time::Duration;
-
 use freya::prelude::*;
 use freya_testing::prelude::*;
-use torin::prelude::Size2D;
 
-#[test]
-pub fn color_picker_sv_selects_correct_color() {
-    fn cp_app() -> impl IntoElement {
-        let mut color = use_state(|| Color::RED);
+fn picker(initial: Color) -> impl IntoElement {
+    let selection = use_state(|| Hsva::from(initial));
+    let color = selection().to_color();
 
-        rect()
-            .child(label().text(format!(
-                "Color: #{:02X}{:02X}{:02X}",
-                color().r(),
-                color().g(),
-                color().b()
-            )))
-            .child(ColorPicker::new(move |c| color.set(c)).value(color()))
-    }
+    rect()
+        .width(Size::px(220.))
+        .child(format!("Color: {}", color.to_hex_string()))
+        .child(SaturationValuePicker::new(selection))
+        .child(HueSlider::new(selection))
+}
 
-    let mut test = launch_test(cp_app);
-    test.sync_and_update();
+fn area_with_size(test: &TestingRunner, width: Option<f32>, height: f32) -> Area {
+    test.query(&find::predicate("color picker control", |node, element| {
+        let area = node.layout().area;
+        Rect::try_downcast(element).is_some()
+            && (area.height() - height).abs() < 1.
+            && width.is_none_or(|width| (area.width() - width).abs() < 1.)
+    }))
+    .first()
+    .unwrap()
+    .layout()
+    .area
+}
 
-    // Open popup
-    let preview = test
-        .query(&find::predicate("color field", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                (node.layout().area.size.width - 40.0).abs() < 1.0
-                    && (node.layout().area.size.height - 24.0).abs() < 1.0
-            }
-        }))
-        .first()
-        .unwrap();
-
-    let preview_area = preview.layout().area;
-    let preview_center = (
-        preview_area.min_x() as f64 + (preview_area.size.width as f64) / 2.0,
-        preview_area.min_y() as f64 + (preview_area.size.height as f64) / 2.0,
-    );
-
-    test.click_at(preview_center);
-    test.sync_and_update();
-
-    // Wait for popup to appear
-    test.poll_n(Duration::from_millis(5), 100);
-    test.sync_and_update();
-
-    // Find popup and sv area
-    let popup = test
-        .query(&find::predicate("color picker popup", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                (node.layout().area.size.width - 220.0).abs() < 5.0
-            }
-        }))
-        .first()
-        .unwrap();
-
-    let popup_area = popup.layout().area;
-
-    let sv = test
-        .query(&find::predicate("color field", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                let area = node.layout().area;
-                (area.size.height - 140.0).abs() < 10.0
-                    && area.min_x() >= popup_area.min_x()
-                    && area.min_y() >= popup_area.min_y()
-            }
-        }))
-        .first()
-        .unwrap();
-
-    let sv_area = sv.layout().area;
-
-    // Choose a point: sat = 0.75, v = 0.75 (rel_x=0.75, rel_y=0.25)
-    let rel_x = 0.75f64;
-    let rel_y = 0.25f64;
-
-    let sv_point = (
-        sv_area.min_x() as f64 + sv_area.size.width as f64 * rel_x,
-        sv_area.min_y() as f64 + sv_area.size.height as f64 * rel_y,
-    );
-
-    // Expected color computed using same algorithm as component
-    let initial_h = Color::RED.to_hsv().h;
-    let sat = rel_x as f32;
-    let v = 1.0 - rel_y as f32;
-    let expected = Color::from_hsv(initial_h, sat, v);
-
-    // Click and wait
-    test.click_at(sv_point);
-    test.sync_and_update();
-    test.poll_n(Duration::from_millis(5), 20);
-    test.sync_and_update();
-
-    // Read label
-    let label_node = test
-        .query(&find::text_matching(|text| text.starts_with("Color:")))
-        .get();
-
-    let label_text = Label::try_downcast(&*label_node.element())
-        .unwrap()
-        .text
-        .clone();
-    let hex = label_text.split_whitespace().nth(1).unwrap();
-    let actual = Color::from_hex(hex).unwrap();
-
-    // Compare in HSV space with tolerances
-    let ah = actual.to_hsv();
-    let eh = expected.to_hsv();
-    let mut dh = (ah.h - eh.h).abs();
-    if dh > 180.0 {
-        dh = 360.0 - dh;
-    }
-
-    assert!(dh < 10.0, "h mismatch {} vs {}", ah.h, eh.h);
-    assert!(
-        (ah.s - eh.s).abs() < 0.15,
-        "s mismatch {} vs {}",
-        ah.s,
-        eh.s
-    );
-    assert!(
-        (ah.v - eh.v).abs() < 0.15,
-        "v mismatch {} vs {}",
-        ah.v,
-        eh.v
-    );
+fn assert_color(test: &TestingRunner, expected: Color) {
+    let expected = format!("Color: {}", expected.to_hex_string());
+    test.query(&find::text(&expected)).get();
 }
 
 #[test]
-pub fn color_picker_hue_changes_color() {
-    fn cp_app() -> impl IntoElement {
-        let mut color = use_state(|| Color::from_hsv(0.0, 1.0, 1.0));
-
-        rect()
-            .child(label().text(format!(
-                "Color: #{:02X}{:02X}{:02X}",
-                color().r(),
-                color().g(),
-                color().b()
-            )))
-            .child(ColorPicker::new(move |c| color.set(c)).value(color()))
-    }
-
-    let mut test = launch_test(cp_app);
+fn color_picker_sv_selects_correct_color_and_preserves_alpha() {
+    let mut test = launch_test(|| picker(Color::RED.with_a(128)));
     test.sync_and_update();
 
-    // Open popup
-    let preview = test
-        .query(&find::predicate("color field", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                (node.layout().area.size.width - 40.0).abs() < 1.0
-                    && (node.layout().area.size.height - 24.0).abs() < 1.0
-            }
-        }))
-        .first()
-        .unwrap();
-
-    let preview_area = preview.layout().area;
-    let preview_center = (
-        preview_area.min_x() as f64 + (preview_area.size.width as f64) / 2.0,
-        preview_area.min_y() as f64 + (preview_area.size.height as f64) / 2.0,
-    );
-
-    test.click_at(preview_center);
-    test.sync_and_update();
-    test.poll_n(Duration::from_millis(5), 100);
-    test.sync_and_update();
-
-    // Find popup and hue bar
-    let popup = test
-        .query(&find::predicate("color picker popup", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                (node.layout().area.size.width - 220.0).abs() < 5.0
-            }
-        }))
-        .first()
-        .unwrap();
-
-    let popup_area = popup.layout().area;
-
-    let hue = test
-        .query(&find::predicate("color picker control", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                let area = node.layout().area;
-                (area.size.height - 18.0).abs() < 5.0
-                    && area.min_x() >= popup_area.min_x()
-                    && area.min_y() >= popup_area.min_y()
-            }
-        }))
-        .first()
-        .unwrap();
-
-    let hue_area = hue.layout().area;
-    let hue_point = (
-        hue_area.min_x() as f64 + hue_area.size.width as f64 * 0.5,
-        hue_area.min_y() as f64 + hue_area.size.height as f64 * 0.5,
-    );
-
-    // Expected hue: ~180 deg
-    let expected = Color::from_hsv(180.0, 1.0, 1.0);
-
-    test.click_at(hue_point);
-    test.sync_and_update();
-    test.poll_n(Duration::from_millis(5), 20);
-    test.sync_and_update();
-
-    let label_node = test
-        .query(&find::text_matching(|text| text.starts_with("Color:")))
-        .get();
-
-    let label_text = Label::try_downcast(&*label_node.element())
-        .unwrap()
-        .text
-        .clone();
-    let hex = label_text.split_whitespace().nth(1).unwrap();
-    let actual = Color::from_hex(hex).unwrap();
-
-    let ah = actual.to_hsv();
-    let eh = expected.to_hsv();
-    let mut dh = (ah.h - eh.h).abs();
-    if dh > 180.0 {
-        dh = 360.0 - dh;
-    }
-
-    assert!(dh < 5.0, "h mismatch {} vs {}", ah.h, eh.h);
-    assert!(
-        (ah.s - eh.s).abs() < 0.05,
-        "s mismatch {} vs {}",
-        ah.s,
-        eh.s
-    );
-    assert!(
-        (ah.v - eh.v).abs() < 0.05,
-        "v mismatch {} vs {}",
-        ah.v,
-        eh.v
-    );
+    let field = area_with_size(&test, None, 140.).to_f64();
+    test.click_at((
+        field.min_x() + field.width() * 0.75,
+        field.min_y() + field.height() * 0.25,
+    ));
+    assert_color(&test, Color::from_hsv(0., 0.75, 0.75).with_a(128));
 }
 
 #[test]
-pub fn color_picker_can_reach_pure_red() {
-    fn cp_app() -> impl IntoElement {
-        let mut color = use_state(|| Color::RED);
-
-        rect()
-            .child(label().text(format!(
-                "Color: #{:02X}{:02X}{:02X}",
-                color().r(),
-                color().g(),
-                color().b()
-            )))
-            .child(ColorPicker::new(move |c| color.set(c)).value(color()))
-    }
-
-    let mut test = launch_test(cp_app);
+fn color_picker_can_reach_pure_red() {
+    let mut test = launch_test(|| picker(Color::RED));
     test.sync_and_update();
 
-    // Open popup
-    let preview = test
-        .query(&find::predicate("color field", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                (node.layout().area.size.width - 40.0).abs() < 1.0
-                    && (node.layout().area.size.height - 24.0).abs() < 1.0
-            }
-        }))
-        .first()
-        .unwrap();
-
-    let preview_area = preview.layout().area;
-    let preview_center = (
-        preview_area.min_x() as f64 + (preview_area.size.width as f64) / 2.0,
-        preview_area.min_y() as f64 + (preview_area.size.height as f64) / 2.0,
-    );
-
-    test.click_at(preview_center);
-    test.sync_and_update();
-    test.poll_n(Duration::from_millis(5), 100);
-    test.sync_and_update();
-
-    // Find popup and sv area
-    let popup = test
-        .query(&find::predicate("color picker popup", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                (node.layout().area.size.width - 220.0).abs() < 5.0
-            }
-        }))
-        .first()
-        .unwrap();
-
-    let popup_area = popup.layout().area;
-
-    let sv = test
-        .query(&find::predicate("color field", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                let area = node.layout().area;
-                (area.size.height - 140.0).abs() < 10.0
-                    && area.min_x() >= popup_area.min_x()
-                    && area.min_y() >= popup_area.min_y()
-            }
-        }))
-        .first()
-        .unwrap();
-
-    let sv_area = sv.layout().area;
-
-    // Click the top-right corner: sat=1.0, v=1.0 -> should give pure hue color
-    let sv_point = (
-        sv_area.min_x() as f64 + sv_area.size.width as f64,
-        sv_area.min_y() as f64,
-    );
-
-    test.click_at(sv_point);
-    test.sync_and_update();
-    test.poll_n(Duration::from_millis(5), 20);
-    test.sync_and_update();
-
-    // Read label
-    let label_node = test
-        .query(&find::text_matching(|text| text.starts_with("Color:")))
-        .get();
-
-    let label_text = Label::try_downcast(&*label_node.element())
-        .unwrap()
-        .text
-        .clone();
-    let hex = label_text.split_whitespace().nth(1).unwrap();
-    let actual = Color::from_hex(hex).unwrap();
-
-    // Should be pure red (or very close) since hue starts at 0 (red)
-    assert!(
-        actual.r() >= 250,
-        "red channel should be ~255, got {}",
-        actual.r()
-    );
-    assert!(
-        actual.g() <= 5,
-        "green channel should be ~0, got {}",
-        actual.g()
-    );
-    assert!(
-        actual.b() <= 5,
-        "blue channel should be ~0, got {}",
-        actual.b()
-    );
+    let field = area_with_size(&test, None, 140.).to_f64();
+    test.press_at(field.center());
+    test.move_cursor_to((field.max_x() + 5., field.min_y() - 5.));
+    test.release_at((field.max_x() + 5., field.min_y() - 5.));
+    assert_color(&test, Color::RED);
 }
 
 #[test]
-pub fn color_picker_popup_stays_in_window_when_picker_moves() {
-    fn picker_that_can_move() -> impl IntoElement {
-        let mut color = use_state(|| Color::RED);
+fn color_picker_hue_drag_keeps_indicator_at_right_edge() {
+    let mut test = launch_test(|| picker(Color::RED));
+    test.sync_and_update();
+
+    let hue = area_with_size(&test, None, 18.).to_f64();
+    test.press_at(hue.center());
+    assert_color(&test, Color::from_hsv(180., 1., 1.));
+
+    let past_right_edge = (hue.max_x() + 10., hue.center().y);
+    test.move_cursor_to(past_right_edge);
+    test.release_at(past_right_edge);
+
+    let indicator = area_with_size(&test, Some(6.), 20.);
+    assert!(
+        (f64::from(indicator.center().x) - hue.max_x()).abs() < 1.,
+        "hue indicator center {} should be at the right edge {}",
+        indicator.center().x,
+        hue.max_x(),
+    );
+    assert_color(&test, Color::RED);
+}
+
+#[test]
+fn hue_selected_on_gray_is_used_when_saturation_increases() {
+    let gray = Color::from_rgb(128, 128, 128).with_a(128);
+    let mut test = launch_test(move || picker(gray));
+    test.sync_and_update();
+
+    let hue = area_with_size(&test, None, 18.).to_f64();
+    test.click_at(hue.center());
+    assert_color(&test, gray);
+
+    let field = area_with_size(&test, None, 140.).to_f64();
+    test.click_at(field.center());
+    assert_color(&test, Color::from_hsv(180., 0.5, 0.5).with_a(128));
+}
+
+#[test]
+fn attached_color_picker_flips_when_the_trigger_moves() {
+    fn app() -> impl IntoElement {
+        let selection = use_state(|| Hsva::from(Color::RED));
         let mut aligned_right = use_state(|| false);
+        let move_trigger = move |event: Event<KeyboardEventData>| {
+            if event.key == Key::Named(NamedKey::ArrowRight) {
+                aligned_right.toggle();
+            }
+        };
 
         rect()
             .expanded()
-            .on_global_key_down(move |event: Event<KeyboardEventData>| {
-                if event.key == Key::Named(NamedKey::ArrowRight) {
-                    aligned_right.toggle();
-                }
-            })
-            .width(Size::fill())
+            .on_global_key_down(move_trigger)
             .main_align(if aligned_right() {
                 Alignment::End
             } else {
                 Alignment::Start
             })
             .horizontal()
-            .child(ColorPicker::new(move |new_color| color.set(new_color)).value(color()))
+            .child(
+                Attached::new(rect().width(Size::px(40.)).height(Size::px(24.)))
+                    .right()
+                    .child(
+                        rect()
+                            .width(Size::px(220.))
+                            .child(SaturationValuePicker::new(selection))
+                            .child(HueSlider::new(selection)),
+                    ),
+            )
     }
 
     let window = Size2D::new(400., 500.);
-    let mut test = TestingRunner::new(picker_that_can_move, window, |_| {}, 1.0).0;
+    let mut test = TestingRunner::new(app, window, |_| {}, 1.).0;
     test.sync_and_update();
 
-    // Open the popup while the picker sits at the left edge
-    let preview = test
-        .query(&find::predicate("color field", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                let area = node.layout().area;
-                (area.size.width - 40.0).abs() < 1.0 && (area.size.height - 24.0).abs() < 1.0
-            }
-        }))
-        .first()
-        .unwrap()
-        .layout()
-        .area;
+    let left = area_with_size(&test, None, 140.);
+    assert!(left.min_x() >= 40.);
 
-    test.click_at((
-        preview.min_x() as f64 + preview.size.width as f64 / 2.0,
-        preview.min_y() as f64 + preview.size.height as f64 / 2.0,
-    ));
-    test.sync_and_update();
-    test.poll_n(Duration::from_millis(5), 100);
-    test.sync_and_update();
-
-    // Move the picker to the right edge while the popup stays open
     test.press_key(Key::Named(NamedKey::ArrowRight));
     test.sync_and_update();
-    test.poll_n(Duration::from_millis(5), 100);
-    test.sync_and_update();
 
-    let popup = test
-        .query(&find::predicate("color picker popup", |node, element| {
-            Rect::try_downcast(element).is_some() && {
-                (node.layout().area.size.width - 220.0).abs() < 5.0
-            }
-        }))
-        .first()
-        .unwrap()
-        .layout()
-        .area;
-
-    assert!(
-        popup.max_x() <= window.width + 1.0,
-        "popup overflows the right edge: max_x={}",
-        popup.max_x()
-    );
-    assert!(
-        popup.min_x() >= -1.0,
-        "popup overflows the left edge: min_x={}",
-        popup.min_x()
-    );
+    let right = area_with_size(&test, None, 140.);
+    assert!(right.min_x() > left.min_x());
+    assert!(right.max_x() <= window.width - 40.);
+    assert!(right.min_y() >= 0.);
 }

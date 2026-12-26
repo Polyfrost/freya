@@ -1,8 +1,8 @@
 pub use freya_core::integration::is_ime_role;
 use winit::{
     dpi::{
-        LogicalPosition,
-        LogicalSize,
+        PhysicalPosition,
+        PhysicalSize,
     },
     window::{
         ImeCapabilities,
@@ -16,8 +16,8 @@ use winit::{
 pub(crate) fn update_ime(
     window: &dyn Window,
     allowed: bool,
-    position: LogicalPosition<f32>,
-    size: LogicalSize<f32>,
+    position: PhysicalPosition<f32>,
+    size: PhysicalSize<f32>,
 ) {
     let enabled = window.ime_capabilities().is_some();
     let request = if allowed {

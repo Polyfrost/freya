@@ -297,17 +297,15 @@ impl AccessibilityTree {
         &'a self,
         tree: &'a Tree,
         group_id: AccessibilityId,
-    ) -> impl Iterator<Item = AccessibilityId> + 'a {
+    ) -> impl Iterator<Item = (AccessibilityId, &'a Focusable)> + 'a {
         tree.accessibility_groups
             .get(&group_id)
             .into_iter()
             .flatten()
-            .copied()
-            .filter(|id| {
-                self.map
-                    .get(id)
-                    .and_then(|node_id| tree.accessibility_state.get(node_id))
-                    .is_some_and(|state| state.a11y_focusable.is_enabled())
+            .filter_map(|id| {
+                let node_id = self.map.get(id)?;
+                let focusable = &tree.accessibility_state.get(node_id)?.a11y_focusable;
+                focusable.is_enabled().then_some((*id, focusable))
             })
     }
 
@@ -325,79 +323,66 @@ impl AccessibilityTree {
         }
 
         if let AccessibilityFocusStrategy::FirstInGroup(group_id) = strategy {
-            let first = self.focusable_group_members(tree, group_id).next();
+            let first = self
+                .focusable_group_members(tree, group_id)
+                .find_map(|(id, focusable)| focusable.is_navigable().then_some(id));
             if let Some(first) = first {
                 self.focused_id = first;
             }
             return;
         }
 
-        let (navigable_nodes, focused_id) =
-            if strategy.mode() == Some(AccessibilityFocusMovement::InsideGroup) {
-                let group_id = self
-                    .map
-                    .get(&self.focused_id)
-                    .and_then(|node_id| tree.accessibility_state.get(node_id))
-                    .and_then(|state| state.a11y_member_of);
-                let group_nodes = group_id
-                    .into_iter()
-                    .flat_map(|group_id| self.focusable_group_members(tree, group_id))
-                    .collect();
-                (group_nodes, self.focused_id)
-            } else {
-                let mut nodes = Vec::new();
+        let mut navigable_nodes = Vec::new();
+        let mut focused_position = None;
+        let mut visit = |id, focusable: &Focusable| {
+            let navigable = focusable.is_navigable();
+            if id == self.focused_id && focusable.is_enabled() {
+                focused_position = Some((navigable_nodes.len(), navigable));
+            }
+            if navigable {
+                navigable_nodes.push(id);
+            }
+        };
 
-                tree.traverse_depth(|node_id| {
-                    let accessibility_state = tree.accessibility_state.get(&node_id).unwrap();
-                    let member_accessibility_id = accessibility_state.a11y_member_of;
-
-                    // Exclude nodes that are members of groups except for the parent of the group
-                    if let Some(member_accessibility_id) = member_accessibility_id
-                        && member_accessibility_id != accessibility_state.a11y_id
-                    {
-                        return;
-                    }
-                    if accessibility_state.a11y_focusable == Focusable::Enabled {
-                        nodes.push(accessibility_state.a11y_id);
-                    }
-                });
-
-                (nodes, self.focused_id)
-            };
-
-        let node_index = navigable_nodes
-            .iter()
-            .position(|accessibility_id| *accessibility_id == focused_id);
+        if strategy.mode() == Some(AccessibilityFocusMovement::InsideGroup) {
+            let group_id = self
+                .map
+                .get(&self.focused_id)
+                .and_then(|node_id| tree.accessibility_state.get(node_id))
+                .and_then(|state| state.a11y_member_of);
+            if let Some(group_id) = group_id {
+                for (id, focusable) in self.focusable_group_members(tree, group_id) {
+                    visit(id, focusable);
+                }
+            }
+        } else {
+            tree.traverse_depth(|node_id| {
+                let state = &tree.accessibility_state[&node_id];
+                if state
+                    .a11y_member_of
+                    .is_none_or(|group_id| group_id == state.a11y_id)
+                {
+                    visit(state.a11y_id, &state.a11y_focusable);
+                }
+            });
+        }
 
         let target_node = match strategy {
-            AccessibilityFocusStrategy::Forward(_) => {
-                // Find the next Node
-                if let Some(node_index) = node_index {
-                    if node_index == navigable_nodes.len() - 1 {
-                        navigable_nodes.first().cloned()
-                    } else {
-                        navigable_nodes.get(node_index + 1).cloned()
-                    }
-                } else {
-                    navigable_nodes.first().cloned()
-                }
-            }
-            AccessibilityFocusStrategy::Backward(_) => {
-                // Find the previous Node
-                if let Some(node_index) = node_index {
-                    if node_index == 0 {
-                        navigable_nodes.last().cloned()
-                    } else {
-                        navigable_nodes.get(node_index - 1).cloned()
-                    }
-                } else {
-                    navigable_nodes.last().cloned()
-                }
-            }
+            AccessibilityFocusStrategy::Forward(_) => focused_position
+                .and_then(|(position, navigable)| {
+                    navigable_nodes.get(position + usize::from(navigable))
+                })
+                .or_else(|| navigable_nodes.first()),
+            AccessibilityFocusStrategy::Backward(_) => focused_position
+                .and_then(|(position, _)| position.checked_sub(1))
+                .and_then(|position| navigable_nodes.get(position))
+                .or_else(|| navigable_nodes.last()),
             _ => unreachable!(),
         };
 
-        self.focused_id = target_node.unwrap_or(focused_id);
+        if let Some(&target_node) = target_node {
+            self.focused_id = target_node;
+        }
 
         #[cfg(debug_assertions)]
         tracing::info!("Focused {:?} node.", self.focused_id);

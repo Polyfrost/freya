@@ -36,7 +36,6 @@ all-crossplatform-cpu = [
   "router",
   "i18n",
   "remote-asset",
-  "engine",
   "plot",
   "gif",
   "material-design",
@@ -79,7 +78,6 @@ all-tests = [
   "router",
   "i18n",
   "remote-asset",
-  "engine",
   "plot",
   "gif",
   "material-design",
@@ -106,7 +104,6 @@ router = [
 ]
 remote-asset = ["freya-components/remote-asset", "freya-markdown?/remote-asset"]
 i18n = ["dep:freya-i18n"]
-engine = []
 devtools = ["dep:freya-devtools", "freya-core/devtools"]
 serde = ["freya-core/serde"]
 metrics = ["winit"]

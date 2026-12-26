@@ -103,8 +103,9 @@
 //! Register a font before launching the application with [`LaunchConfig::with_font`](freya_winit::config::LaunchConfig::with_font).
 //! The first argument is the name that will later be passed to `font_family`. The font bytes get embedded in the executable with `include_bytes!`:
 //!
-//! ```text
-//! # use freya::prelude::*;
+//! ```rust,ignore
+//! use freya::prelude::*;
+//!
 //! fn main() {
 //!     launch(
 //!         LaunchConfig::new()
@@ -168,9 +169,11 @@
 //! Web applications register fonts with [`WebConfig::with_font`](freya_web::WebConfig::with_font)
 //! and can set their default families with [`WebConfig::with_default_fonts`](freya_web::WebConfig::with_default_fonts):
 //!
-//! ```text
-//! freya::web::launch(
-//!     freya::web::WebConfig::new(app)
+//! ```rust,ignore
+//! use freya::web::{launch, WebConfig};
+//!
+//! launch(
+//!     WebConfig::new(app)
 //!         .with_font("My Font", MY_FONT)
 //!         .with_default_fonts(vec!["My Font".into()]),
 //! );

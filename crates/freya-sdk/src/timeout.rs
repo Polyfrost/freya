@@ -19,10 +19,14 @@ impl Timeout {
 
         spawn(async move {
             loop {
-                timer(duration).await;
-                if instant.read().elapsed() >= duration && !elapsed() {
-                    elapsed.set(true);
+                let remaining = duration.saturating_sub(instant.peek().elapsed());
+                if !remaining.is_zero() {
+                    timer(remaining).await;
+                    continue;
                 }
+
+                elapsed.set_if_modified(true);
+                ReactiveContext::wait_for(|| !*elapsed.read()).await;
             }
         });
 

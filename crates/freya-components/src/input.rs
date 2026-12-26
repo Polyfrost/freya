@@ -705,6 +705,20 @@ impl Component for Input {
             focus_input((global_location - text_area.min()).to_point());
         };
 
+        let on_pointer_down = move |e: Event<PointerEventData>| {
+            if matches!(e.data(), PointerEventData::Mouse(mouse) if mouse.button == Some(MouseButton::Right))
+            {
+                on_secondary_down(e);
+            } else if TargetPlatform::get() != TargetPlatform::Android
+                && match e.data() {
+                    PointerEventData::Mouse(mouse) => mouse.button == Some(MouseButton::Left),
+                    PointerEventData::Touch(_) => true,
+                }
+            {
+                on_input_focus_press(e);
+            }
+        };
+
         let on_focus_press = move |e: Event<FocusPressEventData>| {
             e.stop_propagation();
             e.prevent_default();
@@ -842,18 +856,7 @@ impl Component for Input {
             .maybe(self.enabled, |el| {
                 el.on_key_up(on_key_up)
                     .on_key_down(on_key_down)
-                    .on_pointer_down(move |e: Event<PointerEventData>| {
-                        if matches!(e.data(), PointerEventData::Mouse(mouse) if mouse.button == Some(MouseButton::Right)) {
-                            on_secondary_down(e);
-                        } else if TargetPlatform::get() != TargetPlatform::Android && match e.data() {
-                            PointerEventData::Mouse(mouse) => mouse.button == Some(MouseButton::Left),
-                            PointerEventData::Touch(_) => true,
-                        } {
-                            on_input_focus_press(e);
-                        }
-                    })
                     .on_ime_preedit(on_ime_preedit)
-                    .on_pointer_press(on_pointer_press)
                     .on_global_pointer_up(on_global_pointer_up)
                     .on_global_pointer_move(on_global_pointer_move)
             })
@@ -878,67 +881,89 @@ impl Component for Input {
                     .map(|leading| rect().padding(Gaps::new(0., 0., 0., 8.)).child(leading)),
             )
             .child(
-                ScrollView::new_controlled(scroll_controller)
+                rect()
                     .width(Size::flex(1.))
-                    .height(if self.multiline && !matches!(self.height, Size::Inner) {
-                        Size::fill()
-                    } else {
+                    .height(if matches!(self.height, Size::Inner) {
                         Size::Inner
-                    })
-                    .direction(if self.multiline {
-                        Direction::Vertical
                     } else {
-                        Direction::Horizontal
+                        Size::fill()
                     })
-                    .show_scrollbar(self.multiline)
-                    .on_sized(move |e: Event<SizedEventData>| viewport_area.set_if_modified(e.area))
+                    .main_align(Alignment::center())
+                    .maybe(self.enabled, |el| {
+                        el.on_pointer_down(on_pointer_down)
+                            .on_pointer_press(on_pointer_press)
+                    })
                     .child(
-                        paragraph()
-                            .holder(holder.read().clone())
-                            .on_sized(on_paragraph_sized)
-                            .min_width(Size::percent(100.))
-                            .maybe(self.multiline, |el| el.max_width(Size::percent(100.)))
-                            .maybe(self.enabled, |el| el.on_focus_press(on_focus_press))
-                            .padding(theme_layout.padding)
-                            .cursor_index(cursor_index)
-                            .cursor_color(cursor_color)
-                            .color(color)
-                            .text_align(self.text_align)
-                            .maybe(!self.multiline, |el| el.max_lines(1))
-                            .highlights(text_selection.map(|h| vec![h]))
-                            .maybe(display_placeholder, |el| {
-                                el.span(self.placeholder.as_ref().unwrap().to_string())
+                        ScrollView::new_controlled(scroll_controller)
+                            .width(Size::fill())
+                            .height(if self.multiline && !matches!(self.height, Size::Inner) {
+                                Size::fill()
+                            } else {
+                                Size::Inner
                             })
-                            .maybe(!display_placeholder, |el| {
-                                let editor = editable.editor().read();
-                                if editor.has_preedit() {
-                                    let (b, p, a) = editor.preedit_text_segments();
-                                    let (b, p, a) = match self.mode {
-                                        InputMode::Hidden(ch) => {
-                                            let ch = ch.to_string();
-                                            (
-                                                ch.repeat(b.chars().count()),
-                                                ch.repeat(p.chars().count()),
-                                                ch.repeat(a.chars().count()),
-                                            )
+                            .direction(if self.multiline {
+                                Direction::Vertical
+                            } else {
+                                Direction::Horizontal
+                            })
+                            .a11y_focusable(if self.enabled {
+                                Focusable::SkipNavigation
+                            } else {
+                                Focusable::Disabled
+                            })
+                            .show_scrollbar(self.multiline)
+                            .on_sized(move |e: Event<SizedEventData>| {
+                                viewport_area.set_if_modified(e.area)
+                            })
+                            .child(
+                                paragraph()
+                                    .holder(holder.read().clone())
+                                    .on_sized(on_paragraph_sized)
+                                    .min_width(Size::percent(100.))
+                                    .maybe(self.multiline, |el| el.max_width(Size::percent(100.)))
+                                    .maybe(self.enabled, |el| el.on_focus_press(on_focus_press))
+                                    .padding(theme_layout.padding)
+                                    .cursor_index(cursor_index)
+                                    .cursor_color(cursor_color)
+                                    .color(color)
+                                    .text_align(self.text_align)
+                                    .maybe(!self.multiline, |el| el.max_lines(1))
+                                    .highlights(text_selection.map(|h| vec![h]))
+                                    .maybe(display_placeholder, |el| {
+                                        el.span(self.placeholder.as_ref().unwrap().to_string())
+                                    })
+                                    .maybe(!display_placeholder, |el| {
+                                        let editor = editable.editor().read();
+                                        if editor.has_preedit() {
+                                            let (b, p, a) = editor.preedit_text_segments();
+                                            let (b, p, a) = match self.mode {
+                                                InputMode::Hidden(ch) => {
+                                                    let ch = ch.to_string();
+                                                    (
+                                                        ch.repeat(b.chars().count()),
+                                                        ch.repeat(p.chars().count()),
+                                                        ch.repeat(a.chars().count()),
+                                                    )
+                                                }
+                                                InputMode::Shown => (b, p, a),
+                                            };
+                                            el.span(b)
+                                                .span(
+                                                    Span::new(p)
+                                                        .text_decoration(TextDecoration::Underline),
+                                                )
+                                                .span(a)
+                                        } else {
+                                            let text = match self.mode {
+                                                InputMode::Hidden(ch) => {
+                                                    ch.to_string().repeat(editor.rope().len_chars())
+                                                }
+                                                InputMode::Shown => editor.rope().to_string(),
+                                            };
+                                            el.span(text)
                                         }
-                                        InputMode::Shown => (b, p, a),
-                                    };
-                                    el.span(b)
-                                        .span(
-                                            Span::new(p).text_decoration(TextDecoration::Underline),
-                                        )
-                                        .span(a)
-                                } else {
-                                    let text = match self.mode {
-                                        InputMode::Hidden(ch) => {
-                                            ch.to_string().repeat(editor.rope().len_chars())
-                                        }
-                                        InputMode::Shown => editor.rope().to_string(),
-                                    };
-                                    el.span(text)
-                                }
-                            }),
+                                    }),
+                            ),
                     ),
             )
             .maybe_child(

@@ -101,6 +101,7 @@ pub mod prelude {
             TerminalBackend,
             TerminalOutput,
         },
+        colors::Palette,
         element::Terminal,
         handle::{
             TerminalError,

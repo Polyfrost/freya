@@ -40,6 +40,7 @@ use crate::{
         TermCell,
         snapshot_row,
     },
+    colors::Palette,
     handle::TerminalHandle,
     rendering::Renderer,
 };
@@ -64,6 +65,7 @@ pub struct Terminal {
     foreground: Color,
     background: Color,
     selection_color: Color,
+    palette: Option<Palette>,
     on_measured: Option<EventHandler<(f32, f32)>>,
     event_handlers: EventHandlers,
 }
@@ -75,6 +77,7 @@ impl PartialEq for Terminal {
             && self.font_families == other.font_families
             && self.foreground == other.foreground
             && self.background == other.background
+            && self.palette == other.palette
             && self.event_handlers.len() == other.event_handlers.len()
     }
 }
@@ -92,6 +95,7 @@ impl Terminal {
             foreground: (220, 220, 220).into(),
             background: (10, 10, 10).into(),
             selection_color: (60, 179, 214, 0.3).into(),
+            palette: None,
             on_measured: None,
             event_handlers: EventHandlers::default(),
         }
@@ -99,6 +103,12 @@ impl Terminal {
 
     pub fn selection_color(mut self, selection_color: impl Into<Color>) -> Self {
         self.selection_color = selection_color.into();
+        self
+    }
+
+    /// Sets the 16 ANSI colors, the cursor and the cursor text.
+    pub fn palette(mut self, palette: Palette) -> Self {
+        self.palette = Some(palette);
         self
     }
 
@@ -167,6 +177,7 @@ impl ElementExt for Terminal {
         if self.foreground != terminal.foreground
             || self.background != terminal.background
             || self.selection_color != terminal.selection_color
+            || self.palette != terminal.palette
         {
             diff.insert(DiffModifies::STYLE);
         }
@@ -304,6 +315,7 @@ impl ElementExt for Terminal {
             foreground: self.foreground,
             background: self.background,
             selection_color: self.selection_color,
+            palette: self.palette,
             font_families: &measure.font_families,
             font_size: measure.font_size,
             selection: term.selection.as_ref().and_then(|s| s.to_range(&*term)),

@@ -7,9 +7,9 @@ description: Apply Freya best practices when writing or reviewing Rust GUI compo
 
 ## Index
 
-* **General:** [Choose the cleanup scope](#choose-the-cleanup-scope), [Reuse existing Freya APIs](#reuse-existing-freya-apis)
+* **General:** [Choose the cleanup scope](#choose-the-cleanup-scope), [Reuse existing Freya APIs](#reuse-existing-freya-apis), [Use Freya's Skia reexports](#use-freyas-skia-reexports)
 * **Components:** [Separate UI from logic](#separate-ui-from-logic), [Organize growing apps by feature](#organize-growing-apps-by-feature), [Use structs for reusable components](#use-structs-for-reusable-components), [Combine component keys with lifecycle identity](#combine-component-keys-with-lifecycle-identity), [Require values in component constructors](#require-values-in-component-constructors), [Keep component equality honest](#keep-component-equality-honest), [Expose intent in callbacks](#expose-intent-in-callbacks), [Use ElementCallback for stored builders](#use-elementcallback-for-stored-builders), [Keep builder chains declarative](#keep-builder-chains-declarative), [Pass plain text directly](#pass-plain-text-directly), [Let layout adapt](#let-layout-adapt)
-* **Events:** [Bind event handlers before the UI](#bind-event-handlers-before-the-ui), [Use pointer events for gestures](#use-pointer-events-for-gestures), [Use press for activation](#use-press-for-activation), [Share actions across input paths](#share-actions-across-input-paths), [Make custom controls accessible](#make-custom-controls-accessible), [Cancel the right event](#cancel-the-right-event)
+* **Events:** [Bind event handlers before the UI](#bind-event-handlers-before-the-ui), [Use pointer events for gestures](#use-pointer-events-for-gestures), [Read modifiers from the current window](#read-modifiers-from-the-current-window), [Use press for activation](#use-press-for-activation), [Share actions across input paths](#share-actions-across-input-paths), [Make custom controls accessible](#make-custom-controls-accessible), [Cancel the right event](#cancel-the-right-event)
 * **State:** [Call hooks in a stable order](#call-hooks-in-a-stable-order), [Name custom hooks](#name-custom-hooks), [Derive values instead of syncing state](#derive-values-instead-of-syncing-state), [Derive values without PartialEq](#derive-values-without-partialeq), [Keep side effects out of render](#keep-side-effects-out-of-render), [Give children only the state access they need](#give-children-only-the-state-access-they-need), [Share dependencies through context](#share-dependencies-through-context), [Scope shared state with Freya Radio](#scope-shared-state-with-freya-radio), [Model exclusive states with enums](#model-exclusive-states-with-enums), [Toggle boolean state](#toggle-boolean-state), [Bind inputs directly](#bind-inputs-directly), [Give unsaved drafts an owner](#give-unsaved-drafts-an-owner), [Let users type incomplete values](#let-users-type-incomplete-values)
 * **Styling:** [Use existing theme colors](#use-existing-theme-colors), [Bundle fonts the app depends on](#bundle-fonts-the-app-depends-on), [Use the OS theme preference](#use-the-os-theme-preference), [Preserve theme scales when switching palettes](#preserve-theme-scales-when-switching-palettes), [Create a custom app theme](#create-a-custom-app-theme), [Override individual theme fields](#override-individual-theme-fields), [Animate changes in state](#animate-changes-in-state)
 * **Performance:** [Key lists by item ID](#key-lists-by-item-id), [Virtualize large lists](#virtualize-large-lists), [Downsample images for display](#downsample-images-for-display), [Choose an image sampling filter](#choose-an-image-sampling-filter), [Tune asset cache retention](#tune-asset-cache-retention), [Rasterize complex SVGs in the background](#rasterize-complex-svgs-in-the-background), [Reuse compiled shader fills](#reuse-compiled-shader-fills), [Cache expensive calculations with use_memo](#cache-expensive-calculations-with-use_memo), [Subscribe where values are displayed](#subscribe-where-values-are-displayed), [Skip unchanged state writes](#skip-unchanged-state-writes), [Share remote data with Freya Query](#share-remote-data-with-freya-query), [Keep cached data visible during refresh](#keep-cached-data-visible-during-refresh)
@@ -51,6 +51,22 @@ rect()
 ```
 
 Use `.main_align()` and `.cross_align()` separately when the axes need different alignment
+
+## Use Freya's Skia reexports
+
+**CORRECT:** Import Skia types from `freya::engine::prelude` without enabling an extra Cargo feature.
+
+```rust
+use freya::engine::prelude::{Canvas, Paint};
+```
+
+**WRONG:** Add `freya-skia-safe` as a direct app dependency to import the same types.
+
+```rust
+use skia_safe::{Canvas, Paint};
+```
+
+Freya's reexports use the same Skia version as Freya, so your types stay compatible when Freya upgrades.
 
 ## Separate UI from logic
 
@@ -457,6 +473,20 @@ rect().on_pointer_down(on_pointer_down)
 let on_mouse_down = move |_: Event<MouseEventData>| start_drag();
 
 rect().on_mouse_down(on_mouse_down)
+```
+
+## Read modifiers from the current window
+
+Use `Platform::get().current_window().modifiers` instead of maintaining modifier state with key-down and key-up handlers.
+
+Capture the state handle and call `peek()` inside a pointer or wheel handler for the latest modifiers without subscribing. Use `read()` in `render` when the UI should update as modifiers change. Use the keyboard event's own `modifiers` when you need the snapshot attached to that event.
+
+```rust
+let modifiers = Platform::get().current_window().modifiers;
+let on_pointer_down = move |_: Event<PointerEventData>| {
+    let extend_selection = modifiers.peek().contains(Modifiers::SHIFT);
+    select_item(extend_selection);
+};
 ```
 
 ## Use press for activation

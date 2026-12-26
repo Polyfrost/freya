@@ -24,7 +24,6 @@ use crate::{
     },
     checkbox::CheckboxThemePreference,
     chip::ChipThemePreference,
-    color_picker::ColorPickerThemePreference,
     combobox::ComboBoxThemePreference,
     corner_radius::{
         CornerRadiusRole,
@@ -574,15 +573,6 @@ fn register_base_component_themes(theme: &mut Theme) {
             thumb_background: Preference::Reference(ColorRole::Secondary.key()),
             thumb_inner_background: Preference::Reference(ColorRole::Primary.key()),
             border_fill: Preference::Reference(ColorRole::SurfacePrimary.key()),
-        },
-    );
-    theme.set_theme(
-        "color_picker",
-        ColorPickerThemePreference {
-            padding: PaddingRole::STANDARD.into(),
-            background: Preference::Reference(ColorRole::SurfaceTertiary.key()),
-            border_fill: Preference::Reference(ColorRole::Border.key()),
-            color: Preference::Reference(ColorRole::TextPrimary.key()),
         },
     );
     theme.set_theme(

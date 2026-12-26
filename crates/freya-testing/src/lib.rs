@@ -263,6 +263,7 @@ impl TestingRunner {
                 navigation_mode: State::create(NavigationMode::NotKeyboard),
                 preferred_theme: State::create(PreferredTheme::Light),
                 is_app_focused: State::create(true),
+                modifiers: State::create(Modifiers::empty()),
                 accent_color: State::create(AccentColor::default()),
                 sender: Rc::new(move |command| {
                     match command {
@@ -608,6 +609,10 @@ impl TestingRunner {
     /// test.sync_and_update();
     /// ```
     pub fn send_event(&mut self, platform_event: PlatformEvent) {
+        if let PlatformEvent::Keyboard { modifiers, .. } = &platform_event {
+            self.platform.modifiers.set_if_modified(*modifiers);
+        }
+
         let mut events_measurer_adapter = EventsMeasurerAdapter {
             tree: &mut self.tree.borrow_mut(),
             scale_factor: self.scale_factor,

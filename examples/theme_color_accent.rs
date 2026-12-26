@@ -33,8 +33,10 @@ fn accent_theme(accent: Color) -> Theme {
 
 fn app() -> impl IntoElement {
     let mut theme = use_init_theme(light_theme);
-    let mut accent = use_state(|| Color::from_rgb(103, 80, 164));
+    let accent = use_state(|| Hsva::from(Color::from_rgb(103, 80, 164)));
     let toggled = use_state(|| false);
+
+    use_side_effect(move || theme.set(accent_theme(accent.read().to_color())));
 
     rect()
         .theme_background()
@@ -44,11 +46,11 @@ fn app() -> impl IntoElement {
         .spacing(16.)
         .child("Pick an accent color")
         .child(
-            ColorPicker::new(move |color| {
-                accent.set(color);
-                theme.set(accent_theme(color));
-            })
-            .value(accent()),
+            rect()
+                .width(Size::px(220.))
+                .spacing(8.)
+                .child(SaturationValuePicker::new(accent))
+                .child(HueSlider::new(accent)),
         )
         .child(
             rect()

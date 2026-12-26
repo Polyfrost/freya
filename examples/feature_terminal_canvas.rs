@@ -68,7 +68,7 @@ fn app() -> impl IntoElement {
                         .height(Size::px(48.))
                         .corner_radius(24.)
                         .background((40, 40, 40))
-                        .focusable(false)
+                        .a11y_focusable(false)
                         .child(
                             SvgViewer::new(icons::lucide::plus())
                                 .width(Size::px(24.))

@@ -9,8 +9,10 @@ use std::{
 
 use futures_channel::mpsc::UnboundedSender;
 use generational_box::{
+    AnyStorage,
     GenerationalBox,
     Owner,
+    UnsyncStorage,
 };
 use rustc_hash::FxHashSet;
 use tiny_notify::Notify;
@@ -107,6 +109,18 @@ impl ReactiveContext {
         context.inner.write().self_rc = Some(context.clone());
 
         (notification, context)
+    }
+
+    /// Wait until `condition` returns `true`.
+    ///
+    /// Checks immediately and rechecks when reactive values read by the condition notify it.
+    /// Intermediate values may be skipped. Dropping the future removes its subscriptions.
+    pub async fn wait_for(mut condition: impl FnMut() -> bool) {
+        let owner = UnsyncStorage::owner();
+        let (notification, context) = Self::new_for_async(&owner);
+        while !Self::run(context.clone(), &mut condition) {
+            notification.notified().await;
+        }
     }
 
     pub fn run<T>(new_context: Self, run: impl FnOnce() -> T) -> T {

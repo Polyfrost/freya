@@ -668,6 +668,72 @@ fn arrows_scroll_the_last_clicked_view_when_focus_is_at_the_root() {
 }
 
 #[test]
+fn scroll_views_can_skip_keyboard_navigation_without_skipping_children() {
+    for virtualized in [false, true] {
+        let (mut test, _) = TestingRunner::new(
+            move || {
+                let viewport = if virtualized {
+                    VirtualScrollView::new(|_, _| Button::new().child("Inside"))
+                        .height(Size::px(80.))
+                        .length(1usize)
+                        .item_size(50.)
+                        .a11y_focusable(Focusable::SkipNavigation)
+                        .into_element()
+                } else {
+                    ScrollView::new()
+                        .height(Size::px(80.))
+                        .a11y_focusable(Focusable::SkipNavigation)
+                        .child(Button::new().child("Inside"))
+                        .into_element()
+                };
+                rect()
+                    .child(Button::new().child("Before"))
+                    .child(viewport)
+                    .child(Button::new().child("After"))
+            },
+            (300., 200.).into(),
+            |_| (),
+            1.,
+        );
+        test.sync_and_update();
+
+        let scrollview = test.query(&find::role(AccessibilityRole::ScrollView)).get();
+        let scrollview_id = scrollview.element().accessibility().a11y_id.unwrap();
+        let buttons = test.query(&find::role(AccessibilityRole::Button)).all();
+        let [before, inside, after] = buttons.as_slice() else {
+            panic!("expected three buttons");
+        };
+        let before = before.element().accessibility().a11y_id.unwrap();
+        let inside = inside.element().accessibility().a11y_id.unwrap();
+        let after = after.element().accessibility().a11y_id.unwrap();
+
+        for (start, modifiers, expected) in [
+            (before, Modifiers::empty(), inside),
+            (inside, Modifiers::SHIFT, before),
+            (inside, Modifiers::empty(), after),
+            (scrollview_id, Modifiers::empty(), inside),
+            (scrollview_id, Modifiers::SHIFT, before),
+        ] {
+            test.run_in(|| start.request_focus());
+            assert_eq!(test.sync_and_update().focus, start);
+
+            test.send_event(PlatformEvent::Keyboard {
+                name: KeyboardEventName::KeyDown,
+                key: Key::Named(NamedKey::Tab),
+                code: Code::Unidentified,
+                modifiers,
+            });
+            test.sync_and_update();
+            assert_eq!(
+                test.sync_and_update().focus,
+                expected,
+                "virtualized={virtualized}, start={start:?}, modifiers={modifiers:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn scroll_views_page_and_jump_along_the_scrollable_axis() {
     for virtualized in [false, true] {
         for horizontal in [false, true] {

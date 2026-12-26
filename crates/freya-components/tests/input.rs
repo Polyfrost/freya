@@ -326,6 +326,30 @@ pub fn input_test() {
 }
 
 #[test]
+fn input_leading_and_trailing_buttons_receive_presses() {
+    fn app() -> impl IntoElement {
+        let mut value = use_state(String::new);
+
+        let on_fill = move |_: Event<PressEventData>| value.set("Search query".to_string());
+        let on_clear = move |_: Event<PressEventData>| value.set(String::new());
+
+        Input::new(value)
+            .width(Size::px(260.))
+            .placeholder("Search")
+            .leading(Button::new().on_press(on_fill).child("Fill"))
+            .trailing(Button::new().on_press(on_clear).child("Clear"))
+    }
+
+    let mut test = launch_test(app);
+
+    test.click(&find::text("Fill"));
+    assert!(test.query(&find::text("Search query")).find().is_some());
+
+    test.click(&find::text("Clear"));
+    assert!(test.query(&find::text("Search")).find().is_some());
+}
+
+#[test]
 pub fn input_password_mode_test() {
     fn password_app() -> impl IntoElement {
         let value = use_state(String::new);

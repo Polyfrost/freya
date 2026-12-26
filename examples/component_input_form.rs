@@ -37,9 +37,6 @@ fn app() -> impl IntoElement {
                     .width(Size::px(18.))
                     .height(Size::px(18.))
                     .color((150, 150, 150))
-                    .on_pointer_down(move |e: Event<PointerEventData>| {
-                        e.stop_propagation();
-                    })
                     .on_press(move |e: Event<PressEventData>| {
                         e.stop_propagation();
                         e.prevent_default();
