@@ -9,7 +9,7 @@
 //! | Platform | Graphics Backend |
 //! |----------|-----------------|
 //! | Linux | Vulkan (preferred), OpenGL (fallback), Software (fallback) |
-//! | Windows | OpenGL (default), Software (fallback), Vulkan (opt-in) |
+//! | Windows | OpenGL (default), Vulkan (fallback), Software (fallback) |
 //! | macOS | Metal, Software (fallback) |
 //! | Android (experimental) | OpenGL, Software (fallback) |
 //! | Web (experimental) | WebGL |
@@ -22,7 +22,8 @@
 //! If that GPU cannot be matched or initialized, Freya tries OpenGL with the platform's GPU selection.
 //! If OpenGL also fails, Freya falls back to software rendering.
 //! On other Linux desktops, auto mode prefers an integrated Vulkan GPU when available.
-//! On Windows, Vulkan is opt-in via `RendererPreference::Vulkan` or `FREYA_RENDERER=vulkan`.
+//! On Windows, auto mode tries Vulkan only when OpenGL fails or only offers a software renderer.
+//! Force it with `RendererPreference::Vulkan` or `FREYA_RENDERER=vulkan`.
 //!
 //! ### OpenGL (Linux, Windows)
 //!
