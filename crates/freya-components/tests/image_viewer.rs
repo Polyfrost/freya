@@ -9,6 +9,7 @@ use freya_components::cache::{
     AssetAge,
     AssetCacher,
     AssetConfiguration,
+    UNUSED_ASSETS_BUDGET,
     use_asset,
 };
 use freya_testing::prelude::*;
@@ -422,5 +423,76 @@ pub fn image_viewer_source_change_clears_previous_asset() {
         read_size(&mut test),
         "1",
         "the previous source should be evicted after switching, leaving only the new one"
+    );
+}
+
+#[test]
+pub fn unused_assets_stay_within_budget() {
+    const TILES: usize = 6;
+    const TILE_SIZE: usize = UNUSED_ASSETS_BUDGET / 4;
+
+    #[derive(PartialEq)]
+    struct Tile {
+        index: usize,
+    }
+
+    impl Component for Tile {
+        fn render(&self) -> impl IntoElement {
+            let config = AssetConfiguration::new(self.index, AssetAge::default());
+            use_asset(&config);
+            let mut cacher = use_hook(AssetCacher::get);
+            use_side_effect(move || {
+                cacher.update_sized_asset(config.clone(), Asset::Cached(Rc::new(())), TILE_SIZE);
+            });
+            rect()
+        }
+    }
+
+    let cached = |test: &mut TestingRunner, cacher: AssetCacher| {
+        test.poll(
+            std::time::Duration::from_millis(1),
+            std::time::Duration::from_millis(50),
+        );
+        test.sync_and_update();
+        (0..TILES)
+            .filter(|index| {
+                let config = AssetConfiguration::new(index, AssetAge::default());
+                cacher.read_asset(&config).is_some()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let (mut test, (mut shown, cacher)) = TestingRunner::new(
+        || {
+            let shown = consume_context::<State<usize>>();
+            rect().children((0..TILES).map(|index| {
+                rect()
+                    .maybe(index >= shown(), |r| r.child(Tile { index }))
+                    .into_element()
+            }))
+        },
+        (500., 500.).into(),
+        |runner| {
+            let shown = runner.provide_root_context(|| State::create(0usize));
+            (shown, runner.run_in(AssetCacher::get))
+        },
+        1.,
+    );
+    test.sync_and_update();
+    assert_eq!(
+        cached(&mut test, cacher),
+        [0, 1, 2, 3, 4, 5],
+        "assets in use are never trimmed"
+    );
+
+    for index in 1..=TILES {
+        shown.set(index);
+        test.sync_and_update();
+        cached(&mut test, cacher);
+    }
+    assert_eq!(
+        cached(&mut test, cacher),
+        [2, 3, 4, 5],
+        "the assets unused for longest are removed first"
     );
 }

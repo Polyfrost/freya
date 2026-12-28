@@ -8,13 +8,20 @@ use std::{
         Hasher,
     },
     rc::Rc,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use freya_core::{
     integration::FxHashSet,
     prelude::*,
 };
+
+/// Memory that assets nobody is using may hold, in bytes.
+/// Past this, the ones unused for longest are removed before their [AssetAge] ends.
+pub const UNUSED_ASSETS_BUDGET: usize = 64 * 1024 * 1024;
 
 /// Defines the duration for which an Asset will remain cached after it's user has stopped using it.
 /// The default is 1h (3600s).
@@ -65,7 +72,7 @@ impl AssetConfiguration {
 
 enum AssetUsers {
     Listeners(Rc<RefCell<FxHashSet<ReactiveContext>>>),
-    ClearTask(TaskHandle),
+    ClearTask { task: TaskHandle, since: Instant },
 }
 
 #[derive(Clone)]
@@ -93,6 +100,7 @@ impl Asset {
 struct AssetState {
     users: AssetUsers,
     asset: Asset,
+    memory_size: usize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -137,6 +145,17 @@ impl AssetCacher {
     ///
     /// Does nothing if the entry is not present.
     pub fn update_asset(&mut self, asset_config: AssetConfiguration, new_asset: Asset) {
+        self.update_sized_asset(asset_config, new_asset, 0);
+    }
+
+    /// Same as [`Self::update_asset`] for an asset that holds `memory_size` bytes,
+    /// which count towards [UNUSED_ASSETS_BUDGET] once nobody uses it.
+    pub fn update_sized_asset(
+        &mut self,
+        asset_config: AssetConfiguration,
+        new_asset: Asset,
+        memory_size: usize,
+    ) {
         let mut registry = self.registry.write();
 
         let Some(asset) = registry.get_mut(&asset_config) else {
@@ -144,12 +163,46 @@ impl AssetCacher {
         };
 
         asset.asset = new_asset;
+        asset.memory_size = memory_size;
 
         // Reruns those listening components
         if let AssetUsers::Listeners(listeners) = &asset.users {
             for sub in listeners.borrow().iter() {
                 sub.notify();
             }
+        }
+
+        Self::trim_unused(&mut registry);
+    }
+
+    fn trim_unused(registry: &mut HashMap<AssetConfiguration, AssetState>) {
+        let mut unused = registry
+            .iter()
+            .filter_map(|(config, state)| match &state.users {
+                AssetUsers::ClearTask { since, .. } if state.memory_size > 0 => {
+                    Some((*since, state.memory_size, config.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let mut unused_size = unused.iter().map(|(_, size, _)| size).sum::<usize>();
+        if unused_size <= UNUSED_ASSETS_BUDGET {
+            return;
+        }
+
+        unused.sort_unstable_by_key(|(since, ..)| *since);
+        for (_, size, config) in unused {
+            if unused_size <= UNUSED_ASSETS_BUDGET {
+                break;
+            }
+            if let Some(AssetState {
+                users: AssetUsers::ClearTask { task, .. },
+                ..
+            }) = registry.remove(&config)
+            {
+                task.cancel();
+            }
+            unused_size -= size;
         }
     }
 
@@ -167,7 +220,7 @@ impl AssetCacher {
                         // Only spawn a clear-task if there are no more listeners using this asset
                         listeners.borrow().is_empty()
                     }
-                    AssetUsers::ClearTask(task) => {
+                    AssetUsers::ClearTask { task, .. } => {
                         // This case should never happen but... we leave it here anyway.
                         task.cancel();
                         true
@@ -192,7 +245,11 @@ impl AssetCacher {
                 // Registry the clear-task
                 let mut registry = registry.write();
                 if let Some(entry) = registry.get_mut(asset_config) {
-                    entry.users = AssetUsers::ClearTask(clear_task);
+                    entry.users = AssetUsers::ClearTask {
+                        task: clear_task,
+                        since: Instant::now(),
+                    };
+                    Self::trim_unused(&mut registry);
                 } else {
                     #[cfg(debug_assertions)]
                     tracing::info!(
@@ -209,6 +266,7 @@ impl AssetCacher {
 
         let asset = registry.entry(asset_config).or_insert_with(|| AssetState {
             asset: Asset::Pending,
+            memory_size: 0,
             users: AssetUsers::Listeners(Rc::default()),
         });
 
@@ -216,8 +274,8 @@ impl AssetCacher {
             AssetUsers::Listeners(users) => {
                 rc.subscribe(users);
             }
-            AssetUsers::ClearTask(clear_task) => {
-                clear_task.cancel();
+            AssetUsers::ClearTask { task, .. } => {
+                task.cancel();
                 let listeners = Rc::default();
                 rc.subscribe(&listeners);
                 asset.users = AssetUsers::Listeners(listeners);

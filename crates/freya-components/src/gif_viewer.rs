@@ -363,8 +363,12 @@ impl Component for GifViewer {
                             match source.bytes().await {
                                 Ok(bytes) => {
                                     // Cache the GIF bytes
-                                    asset_cacher
-                                        .update_asset(asset_config, Asset::Cached(Rc::new(bytes)));
+                                    let memory_size = bytes.len();
+                                    asset_cacher.update_sized_asset(
+                                        asset_config,
+                                        Asset::Cached(Rc::new(bytes)),
+                                        memory_size,
+                                    );
                                 }
                                 Err(err) => {
                                     asset_cacher

@@ -458,9 +458,12 @@ impl Component for ImageViewer {
                     spawn_in_window(async move {
                         match source.load(target, sampling_mode).await {
                             Ok((image, bytes)) => {
-                                asset_cacher.update_asset(
+                                let memory_size =
+                                    image.image_info().compute_min_byte_size() + bytes.len();
+                                asset_cacher.update_sized_asset(
                                     asset_config,
                                     Asset::Cached(Rc::new(ImageHandle::new(image, bytes))),
+                                    memory_size,
                                 );
                             }
                             Err(err) => {
