@@ -628,3 +628,21 @@ impl GraphicsDriver {
         }
     }
 }
+
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "windows", target_os = "android"),
+    feature = "gpu"
+))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_windows_software_gl() {
+        assert!(is_software_gl("GDI Generic"));
+        assert!(is_software_gl("Microsoft Basic Render Driver"));
+        assert!(!is_software_gl("NVIDIA GeForce RTX 3060/PCIe/SSE2"));
+        assert!(!is_software_gl("Intel(R) UHD Graphics 620"));
+        assert!(!is_software_gl(""));
+    }
+}
