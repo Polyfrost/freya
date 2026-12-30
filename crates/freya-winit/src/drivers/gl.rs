@@ -24,8 +24,6 @@ use gl::{
     types::*,
     *,
 };
-#[cfg(target_os = "windows")]
-use glutin::display::Display;
 use glutin::{
     config::{
         Config,
@@ -40,6 +38,8 @@ use glutin::{
         PossiblyCurrentContext,
     },
     display::{
+        Display,
+        DisplayApiPreference,
         GetGlDisplay,
         GlDisplay,
     },
@@ -54,11 +54,11 @@ use glutin::{
         WindowSurface,
     },
 };
-use glutin_winit::{
-    ApiPreference,
-    DisplayBuilder,
+use raw_window_handle::{
+    HasDisplayHandle,
+    HasWindowHandle,
+    RawWindowHandle,
 };
-use raw_window_handle::HasWindowHandle;
 use winit::{
     dpi::PhysicalSize,
     event_loop::ActiveEventLoop,
@@ -125,25 +125,46 @@ impl OpenGLDriver {
         let template = Self::config_template(transparent);
 
         let build_with_preference =
-            |preference| -> Result<(Self, Window), Box<dyn std::error::Error>> {
-                let display_builder = DisplayBuilder::new()
-                    .with_preference(preference)
-                    .with_window_attributes(Some(window_attributes.clone()));
-                let (window, gl_config) =
-                    display_builder.build(event_loop, template.clone(), |configs| {
-                        Self::pick_config(configs, transparent)
-                    })?;
-                let window = window.ok_or("OpenGL display builder returned no window")?;
+            |prefer_egl| -> Result<(Self, Window), Box<dyn std::error::Error>> {
+                let window_attributes = window_attributes.clone();
+
+                #[cfg(target_os = "windows")]
+                let (window, gl_config) = {
+                    let window = event_loop.create_window(window_attributes)?;
+                    let window_handle = window.window_handle()?.as_raw();
+                    let gl_config = Self::find_config(
+                        event_loop,
+                        Self::display_preference(prefer_egl, Some(window_handle)),
+                        template
+                            .clone()
+                            .compatible_with_native_window(window_handle),
+                        transparent,
+                    )?;
+                    (window, gl_config)
+                };
+                #[cfg(not(target_os = "windows"))]
+                let (window, gl_config) = {
+                    let gl_config = Self::find_config(
+                        event_loop,
+                        Self::display_preference(prefer_egl, None),
+                        template.clone(),
+                        transparent,
+                    )?;
+                    let window =
+                        glutin_winit::finalize_window(event_loop, window_attributes, &gl_config)?;
+                    (window, gl_config)
+                };
+
                 let driver = Self::build(&gl_config, &window, gpu_resource_cache_limit)?;
 
                 Ok((driver, window))
             };
 
-        match build_with_preference(ApiPreference::FallbackEgl) {
+        match build_with_preference(false) {
             Ok(result) => Ok(result),
             Err(error) => {
                 tracing::warn!("OpenGL initialization failed, retrying with EGL: {error}");
-                build_with_preference(ApiPreference::PreferEgl)
+                build_with_preference(true)
             }
         }
     }
@@ -158,23 +179,61 @@ impl OpenGLDriver {
         let template = Self::config_template(transparent)
             .compatible_with_native_window(window.window_handle()?.as_raw());
 
-        let build_with_preference = |preference| -> Result<Self, Box<dyn std::error::Error>> {
-            let display_builder = DisplayBuilder::new().with_preference(preference);
-            let (_, gl_config) =
-                display_builder.build(event_loop, template.clone(), |configs| {
-                    Self::pick_config(configs, transparent)
-                })?;
+        let build_with_preference = |prefer_egl| -> Result<Self, Box<dyn std::error::Error>> {
+            let gl_config = Self::find_config(
+                event_loop,
+                Self::display_preference(prefer_egl, None),
+                template.clone(),
+                transparent,
+            )?;
 
             Self::build(&gl_config, window, gpu_resource_cache_limit)
         };
 
-        match build_with_preference(ApiPreference::FallbackEgl) {
+        match build_with_preference(false) {
             Ok(driver) => Ok(driver),
             Err(error) => {
                 tracing::warn!("OpenGL recovery failed, retrying with EGL: {error}");
-                build_with_preference(ApiPreference::PreferEgl)
+                build_with_preference(true)
             }
         }
+    }
+
+    #[allow(unused_variables)]
+    fn display_preference(
+        prefer_egl: bool,
+        window_handle: Option<RawWindowHandle>,
+    ) -> DisplayApiPreference {
+        #[cfg(target_os = "windows")]
+        {
+            if prefer_egl {
+                DisplayApiPreference::EglThenWgl(window_handle)
+            } else {
+                DisplayApiPreference::WglThenEgl(window_handle)
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let error_hook = Box::new(winit::platform::x11::register_xlib_error_hook);
+            if prefer_egl {
+                DisplayApiPreference::EglThenGlx(error_hook)
+            } else {
+                DisplayApiPreference::GlxThenEgl(error_hook)
+            }
+        }
+        #[cfg(target_os = "android")]
+        DisplayApiPreference::Egl
+    }
+
+    fn find_config(
+        event_loop: &ActiveEventLoop,
+        preference: DisplayApiPreference,
+        template: ConfigTemplateBuilder,
+        transparent: bool,
+    ) -> Result<Config, Box<dyn std::error::Error>> {
+        let display = unsafe { Display::new(event_loop.display_handle()?.as_raw(), preference)? };
+        let configs = unsafe { display.find_configs(template.build())? };
+        Ok(Self::pick_config(configs, transparent).ok_or("no matching OpenGL config")?)
     }
 
     fn build(
@@ -513,18 +572,19 @@ impl OpenGLDriver {
     }
 
     /// Pick the OpenGL config.
-    fn pick_config(configs: Box<dyn Iterator<Item = Config> + '_>, transparent: bool) -> Config {
-        configs
-            .max_by_key(|config| {
-                let supports_transparency =
-                    transparent && config.supports_transparency().unwrap_or(false);
+    fn pick_config(
+        configs: Box<dyn Iterator<Item = Config> + '_>,
+        transparent: bool,
+    ) -> Option<Config> {
+        configs.max_by_key(|config| {
+            let supports_transparency =
+                transparent && config.supports_transparency().unwrap_or(false);
 
-                (
-                    config.hardware_accelerated(),
-                    supports_transparency,
-                    -(config.num_samples() as i32),
-                )
-            })
-            .expect("at least one OpenGL config")
+            (
+                config.hardware_accelerated(),
+                supports_transparency,
+                -(config.num_samples() as i32),
+            )
+        })
     }
 }
